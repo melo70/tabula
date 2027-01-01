@@ -58,8 +58,8 @@ python3 -m tabula [db_path] [opzioni]
 |---|---|---|---|
 | `db_path` | — | `:memory:` | Percorso al file SQLite, URI SQLite (`file:...`), oppure `:memory:`. |
 | `--read-only` | `-r` | `False` | Apre il file in sola lettura (`?mode=ro`) e attiva `PRAGMA query_only = ON`. Blocca ogni scrittura e DDL. |
-| `--theme NAME` | `-t` | `btop_dark` | Seleziona uno dei 13 temi integrati (sovrascrive il file di configurazione). |
-| `--list-themes` | — | — | Stampa l'elenco di tutti i 13 temi disponibili ed esce. |
+| `--theme NAME` | `-t` | `btop_dark` | Seleziona uno dei 23 temi integrati (sovrascrive il file di configurazione). |
+| `--list-themes` | — | — | Stampa l'elenco di tutti i 23 temi disponibili ed esce. |
 | `--config PATH` | — | `~/.config/tabula/config.json` | Percorso personalizzato per il file JSON delle preferenze utente. |
 | `--ascii` | — | `False` | Usa bordi ASCII (`+`, `-`, `|`) al posto dei bordi curvi stile `btop` (`╭ ╮ ╰ ╯`). |
 | `--monochrome` | — | `False` | Disabilita i colori `curses` usando solo attributi monocromatici (grassetto, invertito, sottolineato). |
@@ -161,11 +161,11 @@ Visualizza sia le tabelle sia i **risultati di qualunque query eseguita in `[2] 
 - **Ordinamento e Filtro `WHERE`**: **`s`** cicla `ASC (▲)` -> `DESC (▼)` -> `OFF`; **`/`** imposta un filtro `WHERE`; **`\`** lo rimuove.
 - **Modifiche in Staging**: **`e`**/`Enter` modifica la cella (`Ctrl+N` = `NULL`), **`a`** aggiunge riga `[+]`, **`d`** marca/smarca `[-]`, **`u`/`U`** Undo/Redo.
 
-### Personalizzazione Grafica: 13 Temi + Salvataggio Automatico (`T`)
+### Personalizzazione Grafica: 23 Temi + Salvataggio Automatico (`T`)
 
-Premi **`T`** (maiuscola) da qualunque pannello in modalità normale per aprire il **Selettore Temi con anteprima dal vivo**:
+Premi **`T`** (maiuscola) da qualunque pannello in modalità normale (oppure clicca `T:<tema>` nella barra in alto) per aprire il **Selettore Temi con anteprima dal vivo**:
 
-- **13 temi integrati**: `btop_dark`, `dracula`, `nord`, `gruvbox`, `monokai`, `tokyo_night`, `catppuccin`, `solarized_dark`, `one_dark`, `matrix`, `cyberpunk`, `amber_crt`, `crimson_ember`.
+- **23 temi integrati**: `btop_dark`, `dracula`, `nord`, `gruvbox`, `monokai`, `tokyo_night`, `catppuccin`, `solarized_dark`, `one_dark`, `matrix`, `cyberpunk`, `amber_crt`, `crimson_ember`, `everforest`, `kanagawa`, `rose_pine`, `ayu_mirage`, `github_dark`, `material_ocean`, `palenight`, `synthwave_84`, `cobalt2`, `horizon_dark`.
 - Muovendoti con `Su`/`Giù` (`j`/`k`), l'intera interfaccia dietro al modal cambia colori **in tempo reale**.
 - Premendo **`Enter`**, la scelta viene applicata e **salvata automaticamente** in `~/.config/tabula/config.json` (o nel percorso indicato da `--config` / `$XDG_CONFIG_HOME/tabula/config.json`).
 - Premendo **`Esc`**, viene ripristinato il tema precedente senza salvare.
@@ -262,13 +262,24 @@ python3 examples/create_sample_db.py
 erDiagram
     categories ||--o{ products : "classifica"
     customers ||--o{ sales : "effettua"
+    payment_types ||--o{ sales : "regola pagamento"
     sales ||--o{ sale_items : "contiene (ON DELETE CASCADE)"
     products ||--o{ sale_items : "venduto in"
 
     categories {
         INTEGER id PK
+        TEXT code UK
         TEXT name UK
         TEXT description
+    }
+    payment_types {
+        INTEGER id PK
+        TEXT code UK
+        TEXT name UK
+        TEXT provider
+        REAL fee_pct
+        INTEGER is_instant
+        INTEGER active
     }
     customers {
         INTEGER id PK
@@ -292,9 +303,9 @@ erDiagram
     sales {
         INTEGER id PK
         INTEGER customer_id FK
+        INTEGER payment_type_id FK
         TEXT sale_date
         TEXT status
-        TEXT payment_method
         REAL total_amount
         TEXT notes
     }
@@ -323,15 +334,17 @@ erDiagram
 
 | Oggetto | Tipo | Righe | Scopo dimostrativo in Tabula |
 |---|---|---|---|
-| `categories` | Tabella | 6 | Categorie prodotto referenziate da `products` |
-| `customers` | Tabella | 18 | Clienti con `tier` (`standard`/`silver`/`gold`/`enterprise`) e vincolo `CHECK` |
-| `products` | Tabella | 22 | Catalogo con `sku` univoco, prezzi, giacenze e trigger `trg_products_price_audit` |
-| `sales` | Tabella | 26 | Vendite con stato, metodo di pagamento, totale e trigger `trg_sales_status_audit` |
-| `sale_items` | Tabella | 61 | Righe di dettaglio vendita (oltre 50 righe: ideale per provare paginazione `n`/`p`) |
-| `app_settings` | Tabella `WITHOUT ROWID` | 5 | Mostra il riconoscimento `WITHOUT ROWID` nell'Inspector `[4]` |
+| `categories` | Tabella | 24 | Categorie prodotto proporzionate al catalogo (`code` univoco + descrizione) |
+| `payment_types` | Tabella | 10 | Metodi di pagamento normalizzati (provider, commissione `fee_pct`, `is_instant`) |
+| `customers` | Tabella | 1000 | Clienti internazionali con `tier` (`standard`/`silver`/`gold`/`enterprise`) e vincolo `CHECK` |
+| `products` | Tabella | 1000 | Catalogo completo di 1.000 articoli/varianti con `sku` univoco e trigger `trg_products_price_audit` |
+| `sales` | Tabella | 400 | Vendite collegate via FK a `customers` e `payment_types`, con trigger `trg_sales_status_audit` |
+| `sale_items` | Tabella | ~1029 | Righe di dettaglio vendita (21 pagine: ideale per testare paginazione, filtri e ordinamento) |
+| `app_settings` | Tabella `WITHOUT ROWID` | 6 | Mostra il riconoscimento `WITHOUT ROWID` nell'Inspector `[4]` |
 | `audit_log` | Tabella senza PK | 4 | Mostra l'editing sicuro tramite `_rowid_` e il relativo avviso in Commit Preview |
-| `v_sales_summary` | Vista | 26 | Riepilogo vendite con cliente, città e numero articoli (sola lettura) |
-| `v_product_revenue` | Vista | 22 | Fatturato netto e unità vendute per prodotto e categoria |
+| `v_sales_summary` | Vista | 400 | Riepilogo vendite con cliente, tipo pagamento, commissione e totale (sola lettura) |
+| `v_product_revenue` | Vista | 1000 | Fatturato netto e unità vendute per ciascuno dei 1.000 prodotti |
+| `v_payment_type_stats` | Vista | 10 | Volume lordo, ordini e commissioni stimate per metodo di pagamento |
 
 ### Esercizi consigliati in Tabula
 
@@ -356,7 +369,7 @@ erDiagram
 - `1`, `2`, `3`, `4` — Focus su Schema / SQL / Grid / Inspector
 - `Tab` / `Shift-Tab` — Cicla i pannelli
 - `z` — Attiva/disattiva Zoom sul pannello attivo
-- `T` — Apre il selettore Temi (13 temi, anteprima live, salvataggio in `config.json`)
+- `T` — Apre il selettore Temi (23 temi, anteprima live, salvataggio in `config.json`)
 - `r` — Aggiorna schema e tabella attiva
 - `I` — Esegue `PRAGMA integrity_check`
 - `c` — Apre l'anteprima SQL di Commit

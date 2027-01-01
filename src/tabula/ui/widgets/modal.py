@@ -817,11 +817,11 @@ class ThemePickerModal(Modal):
                 self._idx = (self._idx - 1) % len(self._palettes)
                 self._emit_preview()
             return None
-        if key == curses.KEY_HOME:
+        if key in (curses.KEY_HOME, ord("g")):
             self._idx = 0
             self._emit_preview()
             return None
-        if key == curses.KEY_END and self._palettes:
+        if key in (curses.KEY_END, ord("G")) and self._palettes:
             self._idx = len(self._palettes) - 1
             self._emit_preview()
             return None

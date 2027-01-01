@@ -58,8 +58,8 @@ python3 -m tabula [db_path] [options]
 |---|---|---|---|
 | `db_path` | — | `:memory:` | Path to a SQLite file, SQLite URI (`file:...`), or `:memory:`. |
 | `--read-only` | `-r` | `False` | Opens the file with `?mode=ro` and enforces `PRAGMA query_only = ON`. All writes and DDL are blocked. |
-| `--theme NAME` | `-t` | `btop_dark` | Selects one of the 13 built-in color themes (overrides saved config). |
-| `--list-themes` | — | — | Prints all 13 built-in themes and exits. |
+| `--theme NAME` | `-t` | `btop_dark` | Selects one of the 23 built-in color themes (overrides saved config). |
+| `--list-themes` | — | — | Prints all 23 built-in themes and exits. |
 | `--config PATH` | — | `~/.config/tabula/config.json` | Custom path for persistent JSON user preferences. |
 | `--ascii` | — | `False` | Uses plain ASCII borders (`+`, `-`, `|`) instead of btop rounded Unicode corners (`╭ ╮ ╰ ╯`). |
 | `--monochrome` | — | `False` | Disables curses color pairs and uses bold/reverse/underline attributes only. |
@@ -161,11 +161,11 @@ Displays both tables and **arbitrary SQL query results** in a navigable grid wit
 - **Sorting & `WHERE` Filtering**: **`s`** cycles `ASC (▲)` -> `DESC (▼)` -> `OFF`; **`/`** sets a `WHERE` filter; **`\`** clears it.
 - **Staging Edits**: **`e`**/`Enter` edits the cell (`Ctrl+N` toggles `NULL`), **`a`** stages `[+]`, **`d`** marks/unmarks `[-]`, **`u`/`U`** Undo/Redo.
 
-### Customizing Graphics: 13 Themes + Persistent Config (`T`)
+### Customizing Graphics: 23 Themes + Persistent Config (`T`)
 
-Press **`T`** (Shift+T) in normal mode to open the **Live-Preview Theme Picker**:
+Press **`T`** (Shift+T) in normal mode (or click `T:<theme>` on the top bar) to open the **Live-Preview Theme Picker**:
 
-- **13 built-in themes**: `btop_dark`, `dracula`, `nord`, `gruvbox`, `monokai`, `tokyo_night`, `catppuccin`, `solarized_dark`, `one_dark`, `matrix`, `cyberpunk`, `amber_crt`, `crimson_ember`.
+- **23 built-in themes**: `btop_dark`, `dracula`, `nord`, `gruvbox`, `monokai`, `tokyo_night`, `catppuccin`, `solarized_dark`, `one_dark`, `matrix`, `cyberpunk`, `amber_crt`, `crimson_ember`, `everforest`, `kanagawa`, `rose_pine`, `ayu_mirage`, `github_dark`, `material_ocean`, `palenight`, `synthwave_84`, `cobalt2`, `horizon_dark`.
 - Moving with `Up`/`Down` (`j`/`k`) updates the entire dashboard **live behind the modal**.
 - Pressing **`Enter`** applies and **persists** the theme to `~/.config/tabula/config.json` (or `--config` / `$XDG_CONFIG_HOME/tabula/config.json`).
 - Pressing **`Esc`** reverts to the previous theme without saving.
@@ -262,13 +262,24 @@ python3 examples/create_sample_db.py
 erDiagram
     categories ||--o{ products : "categorizes"
     customers ||--o{ sales : "places"
+    payment_types ||--o{ sales : "settles"
     sales ||--o{ sale_items : "contains (ON DELETE CASCADE)"
     products ||--o{ sale_items : "sold in"
 
     categories {
         INTEGER id PK
+        TEXT code UK
         TEXT name UK
         TEXT description
+    }
+    payment_types {
+        INTEGER id PK
+        TEXT code UK
+        TEXT name UK
+        TEXT provider
+        REAL fee_pct
+        INTEGER is_instant
+        INTEGER active
     }
     customers {
         INTEGER id PK
@@ -292,9 +303,9 @@ erDiagram
     sales {
         INTEGER id PK
         INTEGER customer_id FK
+        INTEGER payment_type_id FK
         TEXT sale_date
         TEXT status
-        TEXT payment_method
         REAL total_amount
         TEXT notes
     }
@@ -323,15 +334,17 @@ erDiagram
 
 | Object | Type | Rows | What It Demonstrates in Tabula |
 |---|---|---|---|
-| `categories` | Table | 6 | Product categories referenced by `products` |
-| `customers` | Table | 18 | Customers with `tier` (`standard`/`silver`/`gold`/`enterprise`) and `CHECK` constraint |
-| `products` | Table | 22 | Product catalog with unique `sku`, prices, stock, and trigger `trg_products_price_audit` |
-| `sales` | Table | 26 | Sales orders with status, payment method, totals, and trigger `trg_sales_status_audit` |
-| `sale_items` | Table | 61 | Sale line items (> 50 rows: great for testing `n`/`p` pagination) |
-| `app_settings` | `WITHOUT ROWID` Table | 5 | Demonstrates `WITHOUT ROWID` detection in `[4] Inspector` |
+| `categories` | Table | 24 | Proportional product categories (`code` + description) |
+| `payment_types` | Table | 10 | Normalized payment methods (`provider`, `fee_pct`, `is_instant`) |
+| `customers` | Table | 1000 | International customers with `tier` (`standard`/`silver`/`gold`/`enterprise`) and `CHECK` constraint |
+| `products` | Table | 1000 | 1,000 distinct products & variants with unique `sku` and trigger `trg_products_price_audit` |
+| `sales` | Table | 400 | Sales linked via FKs to `customers` and `payment_types`, with trigger `trg_sales_status_audit` |
+| `sale_items` | Table | ~1029 | Order line items (21 pages: ideal for pagination, filtering, and sorting) |
+| `app_settings` | `WITHOUT ROWID` Table | 6 | Demonstrates `WITHOUT ROWID` detection in `[4] Inspector` |
 | `audit_log` | Table without PK | 4 | Demonstrates `_rowid_`-based editing and the Commit Preview safety warning |
-| `v_sales_summary` | View | 26 | Sales joined with customer, city, and line-item totals (read-only) |
-| `v_product_revenue` | View | 22 | Net revenue and units sold per product and category |
+| `v_sales_summary` | View | 400 | Sales joined with customer, payment type, fee, and line-item totals (read-only) |
+| `v_product_revenue` | View | 1000 | Net revenue and units sold across all 1,000 products |
+| `v_payment_type_stats` | View | 10 | Order volume and estimated payment fees per payment type |
 
 ### Hands-On Walkthroughs to Try
 
@@ -356,7 +369,7 @@ erDiagram
 - `1`, `2`, `3`, `4` — Focus Schema / SQL / Grid / Inspector
 - `Tab` / `Shift-Tab` — Cycle panels
 - `z` — Zoom / unzoom active panel
-- `T` — Open live-preview Theme Picker (13 themes, saved to `config.json`)
+- `T` — Open live-preview Theme Picker (23 themes, saved to `config.json`)
 - `r` — Refresh schema & active table
 - `I` — Run `PRAGMA integrity_check`
 - `c` — Open Commit Preview modal

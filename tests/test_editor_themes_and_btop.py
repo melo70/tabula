@@ -60,7 +60,7 @@ def test_btop_separate_rounded_cards_and_border_pills_render(tmp_path: Path) -> 
 
 def test_themes_catalog_and_persistent_config(tmp_path: Path) -> None:
     palettes = list_themes()
-    assert len(palettes) >= 10
+    assert len(palettes) >= 23
     assert len(THEMES) == len(palettes)
 
     cfg_path = tmp_path / "tabula" / "config.json"

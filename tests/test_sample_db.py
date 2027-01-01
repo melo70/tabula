@@ -26,6 +26,7 @@ def test_committed_sample_database_integrity_and_schema() -> None:
         table_names = {t.name for t in tree.tables}
         assert {
             "categories",
+            "payment_types",
             "customers",
             "products",
             "sales",
@@ -33,12 +34,30 @@ def test_committed_sample_database_integrity_and_schema() -> None:
             "app_settings",
             "audit_log",
         }.issubset(table_names)
-        assert {v.name for v in tree.views} == {"v_sales_summary", "v_product_revenue"}
-        assert len(tree.indexes) >= 5
+        assert {v.name for v in tree.views} == {
+            "v_sales_summary",
+            "v_product_revenue",
+            "v_payment_type_stats",
+        }
+        assert len(tree.indexes) >= 6
         assert {tr.name for tr in tree.triggers} == {
             "trg_products_price_audit",
             "trg_sales_status_audit",
         }
+
+        # Verify scaled row counts
+        assert repo.fetch_table_page("categories", limit=50).total_rows == 24
+        assert repo.fetch_table_page("payment_types", limit=50).total_rows == 10
+        assert repo.fetch_table_page("customers", limit=50).total_rows == 1000
+        assert repo.fetch_table_page("products", limit=50).total_rows == 1000
+        assert repo.fetch_table_page("sales", limit=50).total_rows == 400
+        assert repo.fetch_table_page("sale_items", limit=50).total_rows >= 800
+
+        # Verify sales foreign key to payment_types
+        sales_details = repo.get_table_details("sales")
+        fk_refs = {(fk.from_col, fk.ref_table) for fk in sales_details.foreign_keys}
+        assert ("customer_id", "customers") in fk_refs
+        assert ("payment_type_id", "payment_types") in fk_refs
 
         # Verify WITHOUT ROWID & PK-less _rowid_ metadata
         settings = repo.get_table_details("app_settings")
@@ -49,12 +68,12 @@ def test_committed_sample_database_integrity_and_schema() -> None:
         assert audit.has_rowid is True
         assert audit.primary_key_columns == ()
 
-        # Verify multi-page table (sale_items > 50 rows)
-        page1 = repo.fetch_table_page("sale_items", limit=50, offset=0)
-        page2 = repo.fetch_table_page("sale_items", limit=50, offset=50)
-        assert page1.total_rows == 61
+        # Verify pagination across 1,000 products (20 pages of 50)
+        page1 = repo.fetch_table_page("products", limit=50, offset=0)
+        page20 = repo.fetch_table_page("products", limit=50, offset=950)
+        assert page1.total_rows == 1000
         assert len(page1.rows) == 50
-        assert len(page2.rows) == 11
+        assert len(page20.rows) == 50
     finally:
         repo.close()
 
@@ -75,7 +94,9 @@ def test_sample_db_generator_is_reproducible_and_triggers_work(tmp_path: Path) -
         assert before_logs == 4  # 3 seed rows + 1 initial price-change trigger row
 
         # Trigger trg_sales_status_audit by updating a pending sale to paid
-        repo.execute_sql("UPDATE sales SET status = 'paid' WHERE status = 'pending' AND id = 23")
+        pending_row = conn.fetchone("SELECT id FROM sales WHERE status = 'pending' LIMIT 1")
+        assert pending_row is not None
+        repo.execute_sql("UPDATE sales SET status = 'paid' WHERE id = ?", (int(pending_row[0]),))
         after_logs = repo.fetch_table_page("audit_log").total_rows
         assert after_logs == 5
     finally:

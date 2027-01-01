@@ -11,7 +11,7 @@
   - `[2] SQL`: Notepad++-inspired multi-tab SQL editor with `Ctrl+L` current-table field autocomplete, `Ctrl+Enter` / `F5` query execution (selection or buffer), `Shift+Arrows` selection, `Ctrl+C`/`X`/`V` clipboard, `Ctrl+Z`/`Y` undo/redo, `Ctrl+D` duplicate line, `Ctrl+K` delete line, `Alt+Up`/`Down` move line, `Ctrl+/` comment toggle, `Ctrl+F`/`H`/`G` find/replace/goto, `Ctrl+S`/`O` save/open `.sql`, bracket matching, and auto-indent.
   - `[3] Grid`: Navigable Data Grid (for tables and SQL query results) with full current-record highlighting (`▸`), Record Viewer (`v`/`Space`), sorting, `WHERE` filtering, and safe in-memory staging (`[+]` INSERT, `[~]` UPDATE, `[-]` DELETE).
   - `[4] Inspector`: PRAGMA metadata tabs for Columns, Indexes, Foreign Keys, Triggers, DDL, plus `PRAGMA integrity_check`.
-- **13 Built-In Color Themes + Persistent Config**: Press `T` for a live-preview Theme Picker (`btop_dark`, `dracula`, `nord`, `gruvbox`, `monokai`, `tokyo_night`, `catppuccin`, `solarized_dark`, `one_dark`, `matrix`, `cyberpunk`, `amber_crt`, `crimson_ember`) persisted automatically to `~/.config/tabula/config.json`.
+- **23 Built-In Color Themes + Persistent Config**: Press `T` for a live-preview Theme Picker (`btop_dark`, `dracula`, `nord`, `gruvbox`, `monokai`, `tokyo_night`, `catppuccin`, `solarized_dark`, `one_dark`, `matrix`, `cyberpunk`, `amber_crt`, `crimson_ember`, `everforest`, `kanagawa`, `rose_pine`, `ayu_mirage`, `github_dark`, `material_ocean`, `palenight`, `synthwave_84`, `cobalt2`, `horizon_dark`) persisted automatically to `~/.config/tabula/config.json`.
 - **Safe Staging & Commit Preview**:
   - Edits, inserts, and deletes stay in memory until explicitly committed.
   - Reversible staging edits via Command Pattern (`u` Undo / `U` Redo).
@@ -27,7 +27,7 @@ Run directly from source (no installation required):
 PYTHONPATH=src python3 -m tabula path/to/database.sqlite
 ```
 
-Or open the ready-to-use sample retail database (`customers`, `categories`, `products`, `sales`, `sale_items`, views, triggers, and `WITHOUT ROWID` / `_rowid_` tables):
+Or open the ready-to-use sample retail database (24 `categories`, 1,000 `products`, 1,000 `customers`, 10 `payment_types`, 400 `sales`, 1,000+ `sale_items`, 3 views, triggers, and `WITHOUT ROWID` / `_rowid_` tables):
 
 ```bash
 PYTHONPATH=src python3 -m tabula examples/sample_store.sqlite
@@ -57,7 +57,7 @@ python3 -m tabula [db_path] [options]
   db_path              Path to SQLite DB file, URI, or ':memory:' (default: :memory:)
   -r, --read-only      Open in strict read-only mode (PRAGMA query_only = ON)
   -t, --theme NAME     Select color theme (overrides saved config)
-  --list-themes        List all 13 built-in color themes and exit
+  --list-themes        List all 23 built-in color themes and exit
   --config PATH        Custom JSON config path (default: ~/.config/tabula/config.json)
   --ascii              Use ASCII box borders instead of btop rounded Unicode borders
   --monochrome         Force monochrome curses attributes
@@ -76,7 +76,7 @@ python3 -m tabula [db_path] [options]
 | `1` / `2` / `3` / `4` | Focus Schema / SQL / Grid / Inspector |
 | `Tab` / `Shift-Tab` | Cycle panels |
 | `z` | Toggle zoom on active panel |
-| `T` | Open Theme Picker (13 themes, live preview, saved to config) |
+| `T` | Open Theme Picker (23 themes, live preview, saved to config) |
 | `r` | Refresh schema & active table |
 | `I` | Run `PRAGMA integrity_check` |
 | `c` | Open Commit Preview modal |

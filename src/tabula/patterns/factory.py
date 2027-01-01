@@ -158,7 +158,7 @@ class ModalFactory:
             "  1 / 2 / 3 / 4    Focus Schema / SQL / Grid / Inspector",
             "  Tab / Shift-Tab  Cycle panels",
             "  z                Toggle zoom on active panel",
-            "  T                Open Theme Picker (13 themes, live preview, saved to config)",
+            "  T                Open Theme Picker (23 themes, live preview, saved to config)",
             "  r                Refresh schema & active table",
             "  I                Run PRAGMA integrity_check",
             "  ?                Show this help",
