@@ -141,12 +141,28 @@ The first time you enter `[2] SQL`, it always starts in **NORMAL** (Notepad++) m
 - `h`/`l` or `[`/`]`: Switch between `Columns`, `Indexes`, `Foreign Keys`, `Triggers`, and `DDL`
 - `j`/`k`: Scroll content
 
-## Documentation
+## Documentation & Unix/Linux Man Pages
 
 Complete bilingual documentation (with architectural Mermaid diagrams and design pattern walkthroughs) is available in [`docs/`](docs/README.md):
 
-- **English**: [User Guide](docs/en/user-guide.md) · [Developer & Architecture Guide](docs/en/developer-guide.md)
-- **Italiano**: [Guida Utente](docs/it/guida-utente.md) · [Guida allo Sviluppo e all'Architettura](docs/it/guida-sviluppatore.md)
+- **English**: [User Guide](docs/en/user-guide.md) · [Developer & Architecture Guide](docs/en/developer-guide.md) · [Man Page `tabula(1)`](man/man1/tabula.1)
+- **Italiano**: [Guida Utente](docs/it/guida-utente.md) · [Guida allo Sviluppo e all'Architettura](docs/it/guida-sviluppatore.md) · [Pagina Man `tabula(1)`](man/it/man1/tabula.1)
+
+View or install the Linux/Unix `man` pages:
+
+```bash
+# Preview directly without installing
+man ./man/man1/tabula.1          # English
+man ./man/it/man1/tabula.1       # Italiano
+
+# Or install for your user (~/.local/share/man) or system-wide (/usr/local/share/man)
+./scripts/install-man.sh --user
+sudo ./scripts/install-man.sh
+
+# Then read using standard man (auto-selects locale or force with -L)
+man tabula
+man -L it tabula
+```
 
 ## Running Tests
 

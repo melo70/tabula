@@ -1,0 +1,574 @@
+.TH TABULA 1 "2027-01-01" "Tabula 1.6" "Comandi Utente"
+.SH NOME
+tabula \- client SQLite da terminale in curses (zero dipendenze) con staging sicuro
+.SH SINOSSI
+.B tabula
+.RI [ db_path ]
+.RI [ opzioni ]
+.br
+.B python3 \-m tabula
+.RI [ db_path ]
+.RI [ opzioni ]
+.SH DESCRIZIONE
+.B Tabula
+è un client SQLite da terminale privo di dipendenze esterne, scritto in puro
+Python 3.11+ utilizzando esclusivamente la libreria standard
+.RB ( curses
+e
+.BR sqlite3 ).
+Unisce una dashboard densa con schede arrotondate in stile
+.BR btop (1)
+all'editing sicuro in memoria (staging) con anteprima SQL transazionale,
+23 temi colore salvati su configurazione, supporto completo al mouse e un
+editor SQL multi-scheda con modalità
+.B NORMAL
+(stile Notepad++) e modalità modale
+.B VIM
+attivabile al volo con
+.BR F9 .
+.PP
+Tutte le modifiche a celle, gli inserimenti e le eliminazioni nella Data Grid
+rimangono in memoria nello staging buffer.
+Nessun dato viene scritto sul file SQLite finché non esamini lo script
+transazionale generato
+.RB ( "BEGIN IMMEDIATE; ... COMMIT;" )
+e lo confermi esplicitamente nella finestra di Commit Preview.
+.SH OPZIONI
+.TP
+.I db_path
+Percorso del file database SQLite, URI SQLite oppure
+.B :memory:
+(predefinito:
+.BR :memory: ).
+.TP
+.BR \-r ", " \-\-read\-only
+Apre il database in modalità rigorosamente sola lettura
+.RB ( "PRAGMA query_only = ON" ).
+Blocca qualsiasi modifica, staging e commit.
+.TP
+.BR \-t " " \fINOME\fR ", " \-\-theme " " \fINOME\fR
+Seleziona uno dei temi colore integrati sovrascrivendo la preferenza salvata
+in
+.IR config.json .
+Premi
+.B T
+nell'app per il selettore temi con anteprima dal vivo.
+.TP
+.B \-\-list\-themes
+Elenca tutti i 23 temi colore integrati con descrizione ed esce.
+.TP
+.BI \-\-editor\-mode " MODALITÀ"
+Imposta la modalità iniziale dell'editor SQL
+.BR "[2] sql" :
+.B standard
+(NORMAL / Notepad++, predefinita all'avvio) oppure
+.BR vim .
+.TP
+.B \-\-vim
+Abbreviazione per
+.BR "\-\-editor\-mode vim" .
+.TP
+.BI \-\-config " PERCORSO"
+Specifica un percorso personalizzato per il file JSON di configurazione
+invece di
+.IR ~/.config/tabula/config.json .
+.TP
+.B \-\-ascii
+Usa bordi ASCII standard al posto dei bordi Unicode arrotondati stile
+.BR btop (1).
+.TP
+.B \-\-monochrome
+Disabilita le coppie di colori curses usando soli attributi monocromatici.
+.TP
+.BI \-\-page\-size " N"
+Numero di righe caricate per pagina nella Data Grid (predefinito:
+.BR 50 ).
+.TP
+.BI \-\-timeout " SEC"
+Timeout SQLite di attesa su lock in secondi (predefinito:
+.BR 5.0 ).
+.TP
+.B \-\-show\-internal
+Include gli oggetti interni di SQLite (come
+.I sqlite_sequence
+e
+.IR sqlite_stat1 )
+nello Schema Tree.
+.TP
+.B \-\-demo
+Popola un database dimostrativo in memoria con tabelle, viste, indici,
+trigger e dati di esempio (valido solo con
+.I db_path
+uguale a
+.BR :memory: ).
+.TP
+.B \-\-version
+Mostra la versione di Tabula ed esce.
+.TP
+.BR \-h ", " \-\-help
+Mostra il riepilogo delle opzioni da riga di comando ed esce.
+.SH PANNELLI
+Tabula divide l'interfaccia in quattro schede indipendenti con angoli curvi,
+pillole cliccabili sui bordi e scorrimento tramite rotellina del mouse:
+.TP
+.B "[1] schema"
+Albero richiudibile degli oggetti SQLite suddivisi in Tables, Views, Indexes
+e Triggers con conteggio esatto delle righe.
+.TP
+.B "[2] sql"
+Editor SQL multi-scheda con evidenziazione sintattica, autocompletamento
+contestuale
+.B Ctrl+Space
+(parole chiave SQL, clausole, funzioni, tabelle, viste e colonne), risolutore
+campi
+.B Ctrl+L
+(con espansione automatica di
+.B *
+nelle colonne della tabella) e cambio immediato con
+.B F9
+tra modalità
+.B NORMAL
+(Notepad++) e
+.BR VIM .
+.TP
+.B "[3] grid"
+Griglia dati paginata e bicolore per tabelle e risultati di query SQL, con
+evidenziazione completa del record attivo, modifica al volo in staging,
+ordinamento, filtro
+.BR WHERE ,
+Record Viewer navigabile con barra verticale ed esportazione multi-formato.
+.TP
+.B "[4] inspector"
+Ispettore di metadati e DDL basato sui
+.B PRAGMA
+di SQLite su cinque sotto-schede:
+.BR Columns ,
+.BR Indexes ,
+.BR "Foreign Keys" ,
+.BR Triggers
+e
+.BR DDL .
+.SH SCORCIATOIE DA TASTIERA
+.SS Navigazione Globale e Modalità
+.TP
+.BR 1 " / " 2 " / " 3 " / " 4
+Sposta il focus su Schema, SQL, Grid o Inspector (in modalità normale/NAV).
+.TP
+.B F6
+Passa alla scheda successiva da qualsiasi punto, anche mentre scrivi in SQL
+EDIT o Vim INSERT.
+.TP
+.BR Tab " / " Shift\-Tab
+Cicla le schede (funziona direttamente anche in Vim NORMAL).
+.TP
+.BR Alt+1 " .. " Alt+4
+Salta direttamente alle schede 1..4 da qualsiasi pannello o modalità.
+.TP
+.BR F9 " / " Alt+V
+Commuta l'editor SQL tra
+.B NORMAL
+(Notepad++) e
+.B VIM
+da qualsiasi punto.
+.TP
+.B z
+Attiva/disattiva lo Zoom sul pannello attivo.
+.TP
+.B T
+Apre il Selettore Temi con anteprima dal vivo (salva la scelta in
+.IR config.json ).
+.TP
+.B r
+Ricarica lo schema e la pagina attiva dal database.
+.TP
+.B I
+Esegue
+.B PRAGMA integrity_check
+e mostra il risultato.
+.TP
+.BR ? " / " F1
+Apre la guida navigabile con barra verticale
+.RB ( "Command | Description" ).
+.TP
+.BR q " / " Ctrl+Q
+Esce da Tabula (chiede conferma se esistono modifiche in staging).
+.SS Schema Tree [1]
+.TP
+.BR Su " / " Giù " / " j " / " k
+Sposta la selezione nell'albero.
+.TP
+.B Invio
+Carica tabella o vista in Grid e Inspector, apre il DDL di indici/trigger o
+espande/chiude una categoria.
+.TP
+.BR Spazio " / " h " / " l
+Apre, chiude o espande le categorie.
+.TP
+.B i
+Mostra o nasconde gli oggetti interni
+.IR sqlite_* .
+.SS Editor SQL [2] \- Modalità NORMAL (Notepad++, Predefinita)
+La prima volta che entri in
+.B "[2] sql"
+l'editor si apre sempre in modalità
+.B NORMAL
+pronto per scrivere.
+.TP
+.B Esc
+Esce da EDIT entrando in SQL NAV, così
+.BR 1 ,
+.BR 3 ,
+.BR 4 ,
+.BR Tab
+e
+.B q
+funzionano subito.
+.TP
+.BR Ctrl+Invio " / " F5 " / " Ctrl+J
+Esegue il testo selezionato o l'intero buffer SQL caricando il risultato nella
+Data Grid.
+.TP
+.B Ctrl+Space
+Autocompletamento contestuale per parole chiave SQL
+.RB ( SELECT ,
+.BR "INSERT INTO" ,
+.BR UPDATE ,
+.BR "DELETE FROM" ,
+.BR WITH ,
+.BR "CREATE TABLE" ,
+.BR PRAGMA ),
+clausole
+.RB ( FROM ,
+.BR WHERE ,
+.BR "ORDER BY" ,
+.BR "GROUP BY" ,
+.BR HAVING ,
+.BR LIMIT ,
+.BR JOIN ),
+funzioni, tabelle, viste e colonne.
+.TP
+.B Ctrl+L
+Risolve i campi della tabella corrente o referenziata; se il cursore è su
+.B *
+lo espande nell'elenco completo delle colonne.
+.TP
+.BR Ctrl+D " / " Ctrl+K " (" Alt+D ") / " Alt+J
+Duplica la riga corrente (o selezione) / elimina la riga corrente / unisce la
+riga con la successiva.
+.TP
+.BR Alt+Su " / " Alt+Giù
+Sposta la riga corrente verso l'alto o verso il basso.
+.TP
+.BR Shift+Frecce " / " F8 " / " Ctrl+A
+Seleziona testo / attiva ancora manuale / seleziona tutto.
+.TP
+.BR Ctrl+C " / " Ctrl+X " / " Ctrl+V
+Copia / taglia / incolla.
+.TP
+.BR Ctrl+Z " / " Ctrl+Y
+Undo / Redo dell'editor.
+.TP
+.BR Ctrl+U " / " Alt+U " / " Ctrl+/
+Minuscolo / maiuscolo su selezione o parola / commenta o decommenta con
+.BR \-\- .
+.TP
+.BR Ctrl+F " / " F3 " / " Ctrl+H " / " Ctrl+G
+Trova / trova successivo / trova e sostituisci tutto / vai alla riga.
+.TP
+.BR Ctrl+S " / " Ctrl+O
+Salva o apre un file
+.IR .sql .
+.TP
+.BR Ctrl+N " / " Ctrl+W " / " Alt+Sinistra " / " Alt+Destra
+Nuova scheda / chiudi scheda / cambia scheda SQL
+.RB ( Alt+P " / " Alt+N
+per cronologia query).
+.SS Editor SQL [2] \- Modalità VIM (Attivabile con F9)
+Premi
+.B F9
+(oppure clicca
+.BR "F9 NORMAL" )
+per passare a VIM e ripremi
+.B F9
+per tornare a NORMAL.
+.TP
+.BR i " " I " " a " " A " " o " " O " " s " " S " " C
+Entra in modalità Vim INSERT.
+.TP
+.B Esc
+Da INSERT, VISUAL, COMMAND o SEARCH torna in Vim NORMAL.
+Da Vim NORMAL pulito esce in SQL NAV (dove funzionano
+.BR 1 \- 4 ,
+.BR Tab
+e
+.BR q ).
+.TP
+.BR h " " j " " k " " l " / " w " " b " " e " " W " " B " " E
+Movimenti per carattere e parola (con prefissi numerici come
+.BR 3j ,
+.BR 5dd ,
+.BR 2yy ).
+.TP
+.BR 0 " / " ^ " / " $ " / " gg " / " G " / " \fIN\fBG " / " %
+Inizio/fine riga, salto a prima/ultima/riga N e salto alla parentesi
+corrispondente.
+.TP
+.BR f " / " F " / " t " / " T " / " ; " / " ,
+Ricerca carattere sulla riga corrente e ripetizione.
+.TP
+.BR dd " / " D " / " x " / " X " / " dw " / " cw " / " cc " / " dG " / " dgg
+Operatori di cancellazione e modifica.
+.TP
+.BR yy " / " Y " / " p " / " P " / " yyp
+Copia (yank) e incolla (usa
+.B yyp
+per duplicare la riga corrente).
+.TP
+.BR r \fIch\fR " / " J " / " >> " / " << " / " ~ " / " gcc
+Sostituisce carattere, unisce righe, indenta/deindenta, inverte maiuscole e
+commenta/decommenta SQL.
+.TP
+.BR diw " / " daw " / " ci' " / " ci\(dq " / " di( " / " yiw
+Text object su parola, apici e parentesi (interni o esterni).
+.TP
+.BR v " / " V
+Modalità VISUAL e VISUAL-LINE (supporta
+.BR d ,
+.BR x ,
+.BR c ,
+.BR y ,
+.BR > ,
+.BR < ,
+.BR u ,
+.BR U ,
+.BR ~ ,
+.BR gc ,
+.BR o
+e
+.B Ctrl+Invio
+per eseguire solo la selezione).
+.TP
+.BR u " / " Ctrl+R " / " \&.
+Undo / Redo / ripetizione dell'ultima modifica.
+.TP
+.BR / \fIpattern\fR " / " ? \fIpattern\fR " / " n " / " N " / " *
+Ricerca in avanti/indietro, occorrenza successiva/precedente e ricerca della
+parola sotto il cursore.
+.TP
+.B Comandi Ex (:)
+.BR :run ,
+.BI ":w " [file] ,
+.BI ":e " file ,
+.BR :q ,
+.BR :qa ,
+.BR :tabnew ,
+.BR :tabn ,
+.BR :tabp ,
+.BI : riga ,
+.BR :%s/vecchio/nuovo/g ,
+.BR :s/vecchio/nuovo/g ,
+.BR :noh ,
+.BR ":set std" ,
+.BR ":set vim"
+e
+.BI ":theme " nome .
+.TP
+.BR "Ctrl+W h/j/k/l/w" " / " Tab " / " F6
+Esce direttamente dall'editor SQL verso gli altri pannelli.
+.SS Data Grid [3] e Staging Sicuro
+.TP
+.BR h " " j " " k " " l " / Frecce"
+Naviga record e celle; l'intero record attivo è evidenziato lungo tutta la riga.
+.TP
+.BR 0 " / " $ " e " g " / " G
+Prima/ultima colonna e prima/ultima riga.
+.TP
+.BR v " / " Spazio
+Apre il Record Viewer navigabile con barra verticale
+.RB ( y
+copia il valore,
+.BR e / Invio
+modifica il campo selezionato).
+.TP
+.BR e " / " F2 " / " Invio
+Modifica in memoria la cella selezionata
+.RB ( Ctrl+N
+imposta
+.BR NULL ).
+Funziona anche sui risultati di query
+.B SELECT
+su singola tabella.
+.TP
+.BR a " / " d
+Aggiunge una nuova riga in staging
+.RB ( [+] )
+o marca/smarca la riga per eliminazione
+.RB ( [-] ).
+.TP
+.B s
+Cicla l'ordinamento sulla colonna
+.RB ( ASC " -> " DESC " -> " OFF ).
+.TP
+.BR / " e " \e
+Imposta o rimuove un filtro
+.BR WHERE .
+.TP
+.BR n " / " p " (" PgDn " / " PgUp )
+Pagina successiva / precedente.
+.TP
+.BR u " / " U
+Undo / Redo delle modifiche in staging.
+.TP
+.BR c " / " R
+Apre la finestra di Commit Preview / annulla tutte le modifiche in staging
+(ripristinabile con
+.BR u ).
+.TP
+.B x
+Esporta la griglia visibile (includendo gli inserimenti/aggiornamenti in
+staging ed escludendo le eliminazioni) in formato
+.BR CSV ,
+.BR TSV ,
+.BR JSON
+o
+.BR SQL .
+.SS Inspector [4]
+.TP
+.BR h " / " l " oppure " [ " / " ]
+Cambia scheda tra Columns, Indexes, Foreign Keys, Triggers e DDL.
+.TP
+.BR j " / " k " / " PgUp " / " PgDn
+Scorre il contenuto dei metadati.
+.SH STAGING SICURO E TRANSAZIONI
+Le modifiche nella griglia si accumulano in memoria con indicatori visivi:
+.BR [+] " (INSERT),"
+.BR [~] " (UPDATE)"
+e
+.BR [-] " (DELETE)."
+Premendo
+.B c
+si apre la finestra di Commit Preview con il conteggio delle righe impattate,
+gli avvisi di sicurezza (come tabelle prive di
+.B PRIMARY KEY
+esplicita gestite tramite
+.IR _rowid_ ,
+o eliminazioni massive di almeno 10 righe) e lo script completo racchiuso in
+.BR "BEGIN IMMEDIATE; ... COMMIT;" .
+Premi
+.B p
+o
+.B Tab
+nell'anteprima per alternare tra SQL con valori inline e SQL parametrizzato
+con placeholder
+.BR ? .
+In caso di errore di vincolo o lock SQLite durante il commit, la transazione
+viene annullata automaticamente lasciando intatto lo staging.
+.SH TEMI
+Tabula include 23 temi colore selezionabili dal vivo con
+.B T
+o
+.BR \-\-theme :
+.I btop_dark ,
+.I dracula ,
+.I nord ,
+.I gruvbox ,
+.I monokai ,
+.I tokyo_night ,
+.I catppuccin ,
+.I solarized_dark ,
+.I one_dark ,
+.I matrix ,
+.I cyberpunk ,
+.I amber_crt ,
+.I crimson_ember ,
+.I everforest ,
+.I kanagawa ,
+.I rose_pine ,
+.I ayu_mirage ,
+.I github_dark ,
+.I material_ocean ,
+.I palenight ,
+.I synthwave_84 ,
+.I cobalt2
+e
+.IR horizon_dark .
+.SH FILE
+.TP
+.I ~/.config/tabula/config.json
+File JSON predefinito delle preferenze utente (tema, dimensione pagina,
+timeout, stile bordi, monocromatico).
+Sovrascrivibile tramite
+.B $XDG_CONFIG_HOME/tabula/config.json
+o
+.BR \-\-config .
+.TP
+.I examples/sample_store.sqlite
+Database SQLite di esempio incluso (24 categorie, 1.000 prodotti, 1.000
+clienti, 10 tipi di pagamento, 400 vendite, viste, indici e trigger).
+.SH AMBIENTE
+.TP
+.B XDG_CONFIG_HOME
+Directory base per i file di configurazione (predefinita:
+.IR ~/.config ).
+.TP
+.B ESCDELAY
+Millisecondi di attesa di ncurses dopo un byte ESC (Tabula imposta
+.B 25
+se non definito).
+.TP
+.B TERM
+Tipo di terminale utilizzato da curses (es.
+.IR xterm\-256color ).
+.SH STATO DI USCITA
+.TP
+.B 0
+Uscita regolare.
+.TP
+.B 1
+Errore di apertura database o inizializzazione SQLite fallita.
+.TP
+.B 2
+Utilizzo errato degli argomenti da riga di comando (es.
+.B \-\-demo
+combinato con un percorso file).
+.SH ESEMPI
+Apre un database SQLite locale:
+.PP
+.RS
+.EX
+tabula percorso/del/database.sqlite
+.EE
+.RE
+.PP
+Apre il database di esempio in sola lettura con il tema Dracula:
+.PP
+.RS
+.EX
+tabula examples/sample_store.sqlite \-\-read\-only \-t dracula
+.EE
+.RE
+.PP
+Avvia Tabula direttamente in modalità Vim sul database dimostrativo in memoria:
+.PP
+.RS
+.EX
+tabula \-\-demo \-\-vim
+.EE
+.RE
+.PP
+Elenca tutti i temi disponibili:
+.PP
+.RS
+.EX
+tabula \-\-list\-themes
+.EE
+.RE
+.SH VEDI ANCHE
+.BR sqlite3 (1),
+.BR btop (1)
+.PP
+La documentazione bilingue completa (Guida Utente e Guida Sviluppatore con
+diagrammi Mermaid) è disponibile nel repository in
+.I docs/it/
+e
+.IR docs/en/ .
