@@ -1108,3 +1108,269 @@ class TextModal(Modal):
             role=ColorRole.MUTED,
             max_width=inner.width,
         )
+
+
+class HelpModal(Modal):
+    """btop-style navigable 2-column Help modal separated by a vertical bar (Command │ Description)."""
+
+    def __init__(
+        self,
+        title: str,
+        entries: Sequence[tuple[str, str, bool]],
+    ) -> None:
+        super().__init__()
+        self._title = title
+        # Each entry: (command_or_section, description, is_section)
+        self._entries = list(entries)
+        self._selectable: list[int] = [
+            i for i, (_, _, is_sec) in enumerate(self._entries) if not is_sec
+        ]
+        self._cursor: int = self._selectable[0] if self._selectable else 0
+        self._scroll: int = 0
+        self._desc_scroll: int = 0
+        self._last_body_rect: Rect | None = None
+
+    @property
+    def title(self) -> str:
+        return self._title
+
+    @property
+    def selected_index(self) -> int:
+        return self._cursor
+
+    @property
+    def selected_entry(self) -> tuple[str, str, bool] | None:
+        if 0 <= self._cursor < len(self._entries):
+            return self._entries[self._cursor]
+        return None
+
+    def _move_cursor(self, step: int) -> None:
+        if not self._selectable:
+            return
+        try:
+            pos = self._selectable.index(self._cursor)
+        except ValueError:
+            pos = 0
+        new_pos = max(0, min(len(self._selectable) - 1, pos + step))
+        self._cursor = self._selectable[new_pos]
+        self._desc_scroll = 0
+
+    def handle_key(self, key: int) -> ModalResult | None:
+        if key in (27, 10, 13, curses.KEY_ENTER, ord("q"), ord("?"), curses.KEY_F1):
+            return ModalResult(confirmed=True)
+        if key in (curses.KEY_DOWN, ord("j")):
+            self._move_cursor(1)
+        elif key in (curses.KEY_UP, ord("k")):
+            self._move_cursor(-1)
+        elif key == curses.KEY_NPAGE:
+            self._move_cursor(8)
+        elif key == curses.KEY_PPAGE:
+            self._move_cursor(-8)
+        elif key in (curses.KEY_HOME, ord("g")):
+            if self._selectable:
+                self._cursor = self._selectable[0]
+                self._scroll = 0
+                self._desc_scroll = 0
+        elif key in (curses.KEY_END, ord("G")):
+            if self._selectable:
+                self._cursor = self._selectable[-1]
+                self._desc_scroll = 0
+        elif key in (curses.KEY_RIGHT, ord("l")):
+            self._desc_scroll += 4
+        elif key in (curses.KEY_LEFT, ord("h")):
+            self._desc_scroll = max(0, self._desc_scroll - 4)
+        return None
+
+    def handle_mouse(self, y: int, x: int, bstate: int) -> ModalResult | None:
+        if bstate & getattr(curses, "BUTTON4_PRESSED", 0):
+            return self.handle_key(curses.KEY_UP)
+        if bstate & getattr(curses, "BUTTON5_PRESSED", 0):
+            return self.handle_key(curses.KEY_DOWN)
+        if self._last_rect is not None and not _point_in_rect(self._last_rect, y, x):
+            if bstate & (curses.BUTTON1_CLICKED | curses.BUTTON1_PRESSED | curses.BUTTON1_DOUBLE_CLICKED):
+                return ModalResult(confirmed=True)
+            return None
+        if self._last_body_rect is not None and _point_in_rect(self._last_body_rect, y, x):
+            idx = self._scroll + (y - self._last_body_rect.y)
+            if 0 <= idx < len(self._entries) and not self._entries[idx][2]:
+                self._cursor = idx
+                self._desc_scroll = 0
+        return None
+
+    def render(self, renderer: SafeRenderer, layout: LayoutRects) -> None:
+        pref_h = min(max(12, len(self._entries) + 6), max(12, layout.height - 2))
+        pref_w = min(104, max(60, layout.width - 6))
+        rect = layout.centered_modal(preferred_height=pref_h, preferred_width=pref_w)
+        self._last_rect = rect
+
+        sel_pos = (self._selectable.index(self._cursor) + 1) if self._cursor in self._selectable else 0
+        counter = f"{sel_pos}/{len(self._selectable)}" if self._selectable else "0/0"
+        inner = renderer.draw_btop_card(
+            rect,
+            top_left=(BorderPill("", self._title, active=True),),
+            top_right=(BorderPill("", counter, active=True),),
+            focused=True,
+            border_role=ColorRole.MODAL_BORDER,
+            fill_interior=True,
+        )
+        if inner.height < 5 or inner.width < 16:
+            self._last_body_rect = None
+            return
+
+        max_cmd = max((len(cmd) for cmd, _, is_sec in self._entries if not is_sec), default=12)
+        cmd_col_w = max(14, min(24, max_cmd + 2, inner.width // 3))
+        sep_x = inner.x + 2 + cmd_col_w
+        desc_x = sep_x + 2
+        desc_w = max(6, inner.right - desc_x)
+
+        # Header row: Command │ Description
+        renderer.put_str(
+            inner.y,
+            inner.x + 2,
+            renderer.clip("Command", cmd_col_w),
+            role=ColorRole.HEADER,
+            max_width=cmd_col_w,
+            bold=True,
+        )
+        renderer.put_str(inner.y, sep_x, renderer.box.v, role=ColorRole.MODAL_BORDER, max_width=1)
+        renderer.put_str(
+            inner.y,
+            desc_x,
+            renderer.clip("Description", desc_w),
+            role=ColorRole.HEADER,
+            max_width=desc_w,
+            bold=True,
+        )
+
+        # Closed horizontal divider with ┼ junction at sep_x
+        renderer.draw_closed_h_divider(
+            inner.y + 1,
+            rect.x,
+            rect.width,
+            role=ColorRole.MODAL_BORDER,
+            cross_xs=(sep_x,),
+        )
+
+        body_y = inner.y + 2
+        body_h = max(1, inner.height - 4)
+        self._last_body_rect = Rect(y=body_y, x=inner.x, height=body_h, width=inner.width)
+
+        # Keep active row (and its section header when at top) visible
+        if self._cursor < self._scroll:
+            self._scroll = max(0, self._cursor - (1 if self._cursor > 0 and self._entries[self._cursor - 1][2] else 0))
+        elif self._cursor >= self._scroll + body_h:
+            self._scroll = self._cursor - body_h + 1
+        max_scroll = max(0, len(self._entries) - body_h)
+        self._scroll = max(0, min(self._scroll, max_scroll))
+
+        for offset in range(body_h):
+            idx = self._scroll + offset
+            y = body_y + offset
+            if idx >= len(self._entries):
+                renderer.put_str(y, sep_x, renderer.box.v, role=ColorRole.MODAL_BORDER, max_width=1)
+                continue
+
+            cmd_text, desc_text, is_section = self._entries[idx]
+            if is_section:
+                renderer.put_str(
+                    y,
+                    inner.x,
+                    " " * inner.width,
+                    role=ColorRole.DEFAULT,
+                    max_width=inner.width,
+                )
+                renderer.put_str(
+                    y,
+                    inner.x + 1,
+                    renderer.clip(cmd_text, max(1, sep_x - inner.x - 1)),
+                    role=ColorRole.TITLE_ACTIVE,
+                    max_width=max(1, sep_x - inner.x - 1),
+                    bold=True,
+                )
+                renderer.put_str(y, sep_x, renderer.box.v, role=ColorRole.MODAL_BORDER, max_width=1)
+                if desc_text:
+                    renderer.put_str(
+                        y,
+                        desc_x,
+                        renderer.clip(desc_text, desc_w),
+                        role=ColorRole.MUTED,
+                        max_width=desc_w,
+                    )
+                continue
+
+            is_cur = idx == self._cursor
+            is_odd = (idx % 2) == 1
+            row_bg = (
+                ColorRole.ROW_SELECTED
+                if is_cur
+                else (ColorRole.ROW_ODD if is_odd else ColorRole.ROW_EVEN)
+            )
+            renderer.put_str(y, inner.x, " " * inner.width, role=row_bg, max_width=inner.width)
+
+            ptr = renderer.box.pointer if is_cur else " "
+            renderer.put_str(
+                y,
+                inner.x,
+                f"{ptr} ",
+                role=ColorRole.ROW_SELECTED if is_cur else row_bg,
+                max_width=2,
+                bold=is_cur,
+            )
+
+            cmd_role = ColorRole.ROW_SELECTED if is_cur else ColorRole.HOTKEY
+            renderer.put_str(
+                y,
+                inner.x + 2,
+                renderer.clip(cmd_text, cmd_col_w - 1),
+                role=cmd_role,
+                max_width=cmd_col_w - 1,
+                bold=True,
+            )
+
+            # Vertical bar separating Command │ Description
+            renderer.put_str(
+                y,
+                sep_x,
+                renderer.box.v,
+                role=ColorRole.ROW_SELECTED if is_cur else ColorRole.MODAL_BORDER,
+                max_width=1,
+            )
+
+            shown_desc = (
+                desc_text[self._desc_scroll :]
+                if (is_cur and self._desc_scroll < len(desc_text))
+                else ("" if is_cur and self._desc_scroll > 0 else desc_text)
+            )
+            renderer.put_str(
+                y,
+                desc_x,
+                renderer.clip(shown_desc, desc_w),
+                role=ColorRole.ROW_SELECTED if is_cur else row_bg,
+                max_width=desc_w,
+                bold=is_cur,
+            )
+
+        # Closed footer divider with ┴ junction ending the vertical bar cleanly
+        renderer.draw_closed_h_divider(
+            inner.bottom - 2,
+            rect.x,
+            rect.width,
+            role=ColorRole.MODAL_BORDER,
+            up_xs=(sep_x,),
+        )
+        footer = "[↑↓/j/k] Navigate  [PgUp/PgDn] Page  [←→] Scroll Desc  [Esc/q/↵] Close"
+        renderer.put_str(
+            inner.bottom - 1,
+            inner.x,
+            renderer.clip(footer, inner.width),
+            role=ColorRole.MUTED,
+            max_width=inner.width,
+        )
+        renderer.draw_scrollbar(
+            rect,
+            scroll=self._scroll,
+            visible=body_h,
+            total=len(self._entries),
+            role=ColorRole.MODAL_BORDER,
+            thumb_role=ColorRole.HOTKEY,
+        )

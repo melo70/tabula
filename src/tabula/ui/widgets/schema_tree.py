@@ -46,7 +46,7 @@ class SchemaTreeWidget(Panel):
         return "[1] Schema"
 
     def top_left_pills(self) -> Sequence[BorderPill]:
-        return (BorderPill(hotkey="1", label="schema", active=True),)
+        return (BorderPill(hotkey="1", label=" schema", active=True),)
 
     def top_right_pills(self) -> Sequence[BorderPill]:
         total = self._state.schema_tree.total_objects

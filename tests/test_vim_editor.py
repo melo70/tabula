@@ -15,10 +15,13 @@ from tabula.ui.keymap import (
     KEY_ALT_3,
     KEY_ALT_D,
     KEY_ALT_J,
+    KEY_ALT_V,
     KEY_CTRL_ENTER,
     KEY_CTRL_SPACE,
+    decode_escape_sequence,
 )
 from tabula.ui.renderer import MemoryWindow, SafeRenderer
+from tabula.ui.widgets.modal import HelpModal
 from tabula.ui.widgets.vim_engine import VimMode
 
 
@@ -67,33 +70,48 @@ def test_editor_mode_toggle_cli_flags_and_config_persistence(tmp_path: Path) -> 
     assert ns_std.editor_mode == "standard"
 
     app = TabulaApp(AppConfig(db_path=str(db_file), config_path=cfg_file))
+    # First entry into SQL editor is ALWAYS NORMAL (standard) mode
     assert app.state.editor_mode == "standard"
-
-    # Press 'V' from Schema panel -> toggles to Vim and persists to config.json
-    app.handle_key(ord("V"))
-    assert app.state.editor_mode == "vim"
-    assert ConfigStore(cfg_file).load().editor_mode == "vim"
-
-    # Focusing [2] SQL in Vim mode enters Vim NORMAL (not INSERT)
     app.handle_key(ord("2"))
     assert app.state.active_panel == PanelId.SQL
+    assert app.state.sql_insert_mode is True
+    assert "F9 NORMAL" in "\n".join(_render_screen(app))
+
+    # Press F9 inside SQL editor -> switches directly to VIM mode
+    app.handle_key(curses.KEY_F9)
+    assert app.state.editor_mode == "vim"
     assert app.sql_widget.vim.mode == VimMode.NORMAL
     assert app.state.sql_insert_mode is False
 
-    # Render screen and verify top-right V vim pill + Vim bottom pills are drawn
+    # Render screen and verify top-right F9 VIM pill + Vim bottom pills are drawn
     lines = _render_screen(app)
     joined = "\n".join(lines)
-    assert "V vim" in joined
+    assert "F9 VIM" in joined
     assert "NORMAL" in joined
     assert "dd del" in joined
     assert "yyp dup" in joined
 
-    # Clicking the top-right 'V vim' pill toggles back to STANDARD mode and persists
-    pill = next(p for p in app._last_pill_hitboxes if p[3] == "V" and p[4].strip() == "vim")
-    app.handle_mouse(pill[0], pill[1] + 1, curses.BUTTON1_CLICKED)
+    # Press F9 again -> returns directly to NORMAL (standard) mode!
+    app.handle_key(curses.KEY_F9)
     assert app.state.editor_mode == "standard"
     assert app.state.sql_insert_mode is True
-    assert ConfigStore(cfg_file).load().editor_mode == "standard"
+
+    # Clicking the top-right 'F9 NORMAL' / 'F9 VIM' pill also toggles cleanly
+    _render_screen(app)
+    pill_norm = next(p for p in app._last_pill_hitboxes if p[3] == "F9" and p[4].strip() == "NORMAL")
+    app.handle_mouse(pill_norm[0], pill_norm[1] + 1, curses.BUTTON1_CLICKED)
+    assert app.state.editor_mode == "vim"
+
+    _render_screen(app)
+    pill_vim = next(p for p in app._last_pill_hitboxes if p[3] == "F9" and p[4].strip() == "VIM")
+    app.handle_mouse(pill_vim[0], pill_vim[1] + 1, curses.BUTTON1_CLICKED)
+    assert app.state.editor_mode == "standard"
+
+    # Alt+V also toggles NORMAL <-> VIM
+    app.handle_key(KEY_ALT_V)
+    assert app.state.editor_mode == "vim"
+    app.handle_key(KEY_ALT_V)
+    assert app.state.editor_mode == "standard"
 
     app.close()
 
@@ -110,7 +128,7 @@ def test_standard_mode_duplicate_delete_and_join_line_shortcuts_and_pills(tmp_pa
 
     # Render and verify ^D dup and ^K del pills are exposed in Standard mode
     joined = "\n".join(_render_screen(app))
-    assert "V std" in joined
+    assert "F9 NORMAL" in joined
     assert "^D dup" in joined
     assert "^K del" in joined
 
@@ -355,7 +373,6 @@ def test_vim_visual_mode_search_ex_commands_autocomplete_and_panel_nav(tmp_path:
     assert tab2.lines[0] == "SELECT * FROM customers"
 
     # Move cursor onto '*' and press Ctrl+L to expand fields!
-    app.handle_key(27)
     tab2.cursor_col = 7
     app.handle_key(12)  # Ctrl+L
     assert tab2.lines[0] == "SELECT id, name, city FROM customers"
@@ -387,5 +404,113 @@ def test_vim_visual_mode_search_ex_commands_autocomplete_and_panel_nav(tmp_path:
     _send_keys(app, ":set std")
     app.handle_key(13)
     assert app.state.editor_mode == "standard"
+
+    app.close()
+
+
+def test_help_modal_vertical_bar_navigation_and_spaced_panel_pills(tmp_path: Path) -> None:
+    db_file = _make_sample_db(tmp_path)
+    app = TabulaApp(AppConfig(db_path=str(db_file), config_path=tmp_path / "cfg.json"))
+
+    # Verify spaced panel pills: "1 schema", "2 sql", "3 grid", "4 inspector"
+    base_screen = "\n".join(_render_screen(app))
+    assert "┐1 schema┌" in base_screen
+    assert "┐2 sql┌" in base_screen
+    assert "┐3 grid┌" in base_screen
+    assert "┐4 inspector┌" in base_screen
+
+    # Open Help modal with '?'
+    app.handle_key(ord("?"))
+    assert isinstance(app.active_modal, HelpModal)
+    help_modal = app.active_modal
+    first_idx = help_modal.selected_index
+
+    # Navigate commands with Down / Up / PgDn / Home
+    app.handle_key(curses.KEY_DOWN)
+    assert help_modal.selected_index > first_idx
+    app.handle_key(curses.KEY_UP)
+    assert help_modal.selected_index == first_idx
+    app.handle_key(curses.KEY_NPAGE)
+    assert help_modal.selected_index > first_idx
+    app.handle_key(curses.KEY_HOME)
+    assert help_modal.selected_index == first_idx
+
+    # Render Help modal and verify vertical bar separator │ and header without ':' separator
+    help_screen = "\n".join(_render_screen(app, rows=34, cols=120))
+    assert "Command" in help_screen
+    assert "Description" in help_screen
+    assert "│" in help_screen
+    assert "▸ " in help_screen
+
+    # Close cleanly with Esc
+    app.handle_key(27)
+    assert app.active_modal is None
+    app.close()
+
+
+def test_sql_panel_exit_paths_and_ctrl_enter_variants(tmp_path: Path) -> None:
+    db_file = _make_sample_db(tmp_path)
+    app = TabulaApp(
+        AppConfig(db_path=str(db_file), config_path=tmp_path / "cfg.json", editor_mode="vim")
+    )
+
+    # CSI-u, xterm modifyOtherKeys, and standard CSI/SS3 arrow & function key decoding
+    assert decode_escape_sequence("[A") == curses.KEY_UP
+    assert decode_escape_sequence("[B") == curses.KEY_DOWN
+    assert decode_escape_sequence("[C") == curses.KEY_RIGHT
+    assert decode_escape_sequence("[D") == curses.KEY_LEFT
+    assert decode_escape_sequence("OA") == curses.KEY_UP
+    assert decode_escape_sequence("OB") == curses.KEY_DOWN
+    assert decode_escape_sequence("[H") == curses.KEY_HOME
+    assert decode_escape_sequence("[F") == curses.KEY_END
+    assert decode_escape_sequence("[5~") == curses.KEY_PPAGE
+    assert decode_escape_sequence("[6~") == curses.KEY_NPAGE
+    assert decode_escape_sequence("[15~") == curses.KEY_F5
+    assert decode_escape_sequence("[17~") == curses.KEY_F6
+    assert decode_escape_sequence("[20~") == curses.KEY_F9
+    assert decode_escape_sequence("[13;5u") == KEY_CTRL_ENTER
+    assert decode_escape_sequence("[13;5;13u") == KEY_CTRL_ENTER
+    assert decode_escape_sequence("[27;5;13~") == KEY_CTRL_ENTER
+    assert decode_escape_sequence("[27u") == 27
+    assert decode_escape_sequence("[100;5u") == 4  # Ctrl+D under Kitty CSI-u
+    assert decode_escape_sequence("[118;3u") == KEY_ALT_V  # Alt+V under Kitty CSI-u
+
+    # Enter [2] SQL in Vim mode -> type query -> execute with LF (10) AND KEY_CTRL_ENTER
+    app.handle_key(ord("2"))
+    tab = app.state.active_sql_tab
+    tab.set_text("SELECT name FROM customers WHERE city = 'Roma';")
+    app.handle_key(10)  # Legacy terminal Ctrl+Enter / Ctrl+J in Vim NORMAL
+    assert len(app.state.grid.rows) == 1
+    assert app.state.grid.rows[0][0] == "Bob"
+
+    tab.set_text("SELECT name FROM customers WHERE city = 'Torino';")
+    app.handle_key(KEY_CTRL_ENTER)
+    assert len(app.state.grid.rows) == 1
+    assert app.state.grid.rows[0][0] == "Clara"
+
+    # Vim INSERT -> Esc returns to Vim NORMAL (stays in SQL) -> second Esc enters SQL NAV -> '3' focuses Grid!
+    _send_keys(app, "i")
+    assert app.sql_widget.vim.mode == VimMode.INSERT
+    app.handle_key(27)  # 1st Esc -> Vim NORMAL
+    assert app.state.active_panel == PanelId.SQL
+    assert app.sql_widget.vim.mode == VimMode.NORMAL
+    assert app.sql_widget.vim_nav_mode is False
+    app.handle_key(27)  # 2nd Esc -> SQL NAV
+    assert app.sql_widget.vim_nav_mode is True
+    app.handle_key(ord("3"))
+    assert app.state.active_panel == PanelId.GRID
+
+    # F6 leaves SQL directly even from Vim INSERT or Standard EDIT!
+    app.handle_key(ord("2"))
+    _send_keys(app, "i")
+    assert app.sql_widget.vim.mode == VimMode.INSERT
+    app.handle_key(curses.KEY_F6)
+    assert app.state.active_panel != PanelId.SQL
+
+    app.toggle_editor_mode("standard", persist=False)
+    app.handle_key(ord("2"))
+    assert app.state.sql_insert_mode is True
+    app.handle_key(curses.KEY_F6)
+    assert app.state.active_panel != PanelId.SQL
 
     app.close()

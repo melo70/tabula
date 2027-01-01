@@ -185,7 +185,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     chosen_editor_mode = (
         "vim"
         if args.vim
-        else (args.editor_mode if args.editor_mode is not None else prefs.editor_mode)
+        else (args.editor_mode if args.editor_mode is not None else "standard")
     )
 
     config = AppConfig(

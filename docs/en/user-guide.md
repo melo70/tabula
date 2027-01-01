@@ -134,11 +134,16 @@ Displays all objects discovered from `sqlite_master` grouped into four collapsib
 
 A full-featured multi-tab SQL editor offering **two user-selectable editing modes** persisted automatically in `~/.config/tabula/config.json`:
 
-- **Switch modes anytime**: press **`V`** (Shift+V) in normal mode, click the **`V std` / `V vim`** pill on `[2] SQL`'s top-right border, type **`:set vim`** / **`:set std`** in Vim command mode, or launch with **`--vim`** (`--editor-mode vim`).
-- **Smart Autocomplete with `Ctrl+Space` (Tables, Views & Columns)** *(works in both modes)*:
+- **Starts in NORMAL mode + instant `F9` toggle**: the first time you enter `[2] SQL`, it always starts in **NORMAL** (Notepad++) mode. Press **`F9`** (or `Alt+V`, or click the **`F9 NORMAL` / `F9 VIM`** pill on the top-right border) to switch to **VIM**, and press **`F9`** again to return to **NORMAL** (or launch directly in Vim with `--vim`).
+- **Leaving `[2] SQL` to other panels via keyboard**:
+  - In **Standard (`EDIT`)**: press **`Esc`** to enter `NAV` (then **`1`**, **`3`**, **`4`**, **`Tab`**, **`q`** work immediately), or jump directly with **`F6`** (next panel) or **`Alt+1..4`**.
+  - In **Vim**: from `INSERT` press **`Esc`** to return to Vim **`NORMAL`**; from clean `NORMAL` press **`Esc`** again to enter `NAV` (then **`1`**, **`3`**, **`4`**, **`Tab`**, **`q`** work immediately), or leave directly with **`Tab`**, **`F6`**, **`Ctrl+W h/j/k/l`**, or **`Alt+1..4`**.
+- **Smart Autocomplete with `Ctrl+Space` (SQL Keywords, Tables, Views & Columns)** *(works in both modes)*:
+  - At statement start (`sel`, `upd`, `ins`, `del`, `cre`, or empty buffer): suggests and completes **SQL statement keywords** (`SELECT`, `INSERT INTO`, `UPDATE`, `DELETE FROM`, `WITH`, `CREATE TABLE`, `PRAGMA`, etc.).
   - After `FROM`, `JOIN`, `UPDATE`, `INTO`: suggests all **tables & views** with row counts.
+  - After `FROM <table> ` or clause prefixes (`fr`, `wh`, `ord`, `gro`, `hav`, `lim`, `lef`, `ORDER b`): suggests and completes **SQL clauses & functions** (`FROM`, `WHERE`, `ORDER BY`, `GROUP BY`, `HAVING`, `LIMIT`, `LEFT JOIN`, `COUNT(`, etc.).
   - After `table.` or `alias.` (e.g. `c.` or `customers.`): suggests only **columns** of that table with types and `PK`/`NN` tags.
-  - Everywhere else (`SELECT`, `WHERE`, `ORDER BY`, etc.): suggests **columns of the active table** plus all **tables & views**, filtered live as you type (`Enter` inserts, `Ctrl+A` inserts all columns, `Esc` dismisses).
+  - Everywhere else (`SELECT`, `WHERE`, `ORDER BY`, etc.): suggests **columns of the active table**, **tables & views**, and **SQL keywords**, filtered live as you type (`Enter` inserts, `Ctrl+A` inserts all columns, `Esc` dismisses).
 - **Current-Table Field Resolver with `Ctrl+L` (+ `*` Expansion)** *(works in both modes)*:
   - Resolves fields of the current or SQL-referenced table.
   - **Bonus**: When the cursor is on `*` (e.g. `SELECT *| FROM customers`), `Ctrl+L` expands `*` directly into the full comma-separated column list (`id, full_name, email, ...`)!

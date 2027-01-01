@@ -25,8 +25,8 @@ class InspectorWidget(Panel):
 
     def top_left_pills(self) -> Sequence[BorderPill]:
         return (
-            BorderPill(hotkey="2", label="sql", active=False),
-            BorderPill(hotkey="4", label="inspector", active=True),
+            BorderPill(hotkey="2", label=" sql", active=False),
+            BorderPill(hotkey="4", label=" inspector", active=True),
         )
 
     def top_right_pills(self) -> Sequence[BorderPill]:

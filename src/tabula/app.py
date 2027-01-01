@@ -34,15 +34,16 @@ from tabula.patterns.command import (
 from tabula.patterns.factory import ModalFactory, PanelFactory
 from tabula.patterns.strategy import ExportStrategyRegistry
 from tabula.ui.keymap import (
-    ESCAPE_SEQUENCE_MAP,
     KEY_ALT_1,
     KEY_ALT_2,
     KEY_ALT_3,
     KEY_ALT_4,
+    KEY_ALT_V,
     KEY_CTRL_ENTER,
     KEY_CTRL_SPACE,
     Action,
     KeyMap,
+    decode_escape_sequence,
     normalize_curses_key,
 )
 from tabula.ui.layout import LayoutEngine, LayoutRects
@@ -115,7 +116,9 @@ class TabulaApp:
         self.inspector_widget = cast(InspectorWidget, self.panels[PanelId.INSPECTOR])
         self.top_bar = TopStatusBarWidget(self.state)
         self.bottom_bar = BottomStatusBarWidget(self.state)
-        self.bottom_bar.vim_mode_getter = lambda: self.sql_widget.vim.mode.value
+        self.bottom_bar.vim_mode_getter = lambda: (
+            "NAV" if self.sql_widget.vim_nav_mode else self.sql_widget.vim.mode.value
+        )
 
         self._active_modal: Modal | None = None
         self._modal_callback: ModalCallback | None = None
@@ -153,8 +156,8 @@ class TabulaApp:
                 )
                 return
 
-    def toggle_editor_mode(self, mode: str | None = None, *, persist: bool = True) -> None:
-        """Switch SQL editor between Standard (Notepad++) and Vim modal editing."""
+    def toggle_editor_mode(self, mode: str | None = None, *, persist: bool = False) -> None:
+        """Switch SQL editor between NORMAL (Notepad++) and VIM modal editing (F9)."""
         if mode is None:
             new_mode = "vim" if self.state.editor_mode != "vim" else "standard"
         else:
@@ -162,6 +165,7 @@ class TabulaApp:
 
         self.state.editor_mode = new_mode
         self.sql_widget.autocomplete.close()
+        self.sql_widget.vim_nav_mode = False
         if new_mode == "vim":
             self.sql_widget.vim.reset_to_normal(self.state.active_sql_tab)
         else:
@@ -178,7 +182,11 @@ class TabulaApp:
                 )
                 return
 
-        label = "VIM (i:Insert, Esc:Normal, :cmd, /find)" if new_mode == "vim" else "STANDARD (Notepad++: ^D dup, ^K del, Alt+J join)"
+        label = (
+            "VIM (i:Insert, Esc:Nav, F9:torna a NORMAL)"
+            if new_mode == "vim"
+            else "NORMAL (Notepad++: ^D dup, ^K del, F9:passa a VIM)"
+        )
         self.state.set_status(f"SQL Editor mode: {label}", level="success")
 
     # --- Data & Schema Loading ---
@@ -421,6 +429,7 @@ class TabulaApp:
                 return
             if is_left:
                 hit = self.sql_widget.hit_test(y, x)
+                self.sql_widget.vim_nav_mode = False
                 if self.state.active_panel != PanelId.SQL:
                     self.state.set_active_panel(PanelId.SQL)
                     if self.state.editor_mode == "vim":
@@ -497,6 +506,7 @@ class TabulaApp:
                 self.state.set_active_panel(PanelId.SCHEMA)
                 return True
             if hk == "2" and lbl == "sql":
+                self.sql_widget.vim_nav_mode = False
                 self.state.set_active_panel(PanelId.SQL)
                 return True
             if hk == "3" and lbl == "grid":
@@ -542,9 +552,9 @@ class TabulaApp:
                 self.state.set_active_panel(PanelId.SQL)
                 self._execute_active_sql()
                 return True
-            if hk == "V" and lbl in ("vim", "std"):
+            if hk in ("V", "F9") and lbl in ("vim", "normal", "std"):
                 self.state.set_active_panel(PanelId.SQL)
-                self.toggle_editor_mode(persist=True)
+                self.toggle_editor_mode(persist=False)
                 return True
             if hk == "^Space" and lbl == "complete":
                 self.state.set_active_panel(PanelId.SQL)
@@ -639,8 +649,12 @@ class TabulaApp:
             if self.sql_widget.handle_autocomplete_key(key):
                 return
 
-        # SQL editor VIM modal mode
-        if self.state.active_panel == PanelId.SQL and self.state.editor_mode == "vim":
+        # SQL editor VIM modal mode (unless exited via Esc to SQL NAV)
+        if (
+            self.state.active_panel == PanelId.SQL
+            and self.state.editor_mode == "vim"
+            and not self.sql_widget.vim_nav_mode
+        ):
             self._handle_sql_vim_key(key)
             return
 
@@ -649,13 +663,18 @@ class TabulaApp:
             action = self.keymap.resolve(key, PanelId.SQL, sql_insert_mode=True)
             if action == Action.EXIT_EDIT_MODE:
                 self.state.sql_insert_mode = False
-                self.state.set_status("SQL Editor: NAV mode (1-4:Panels, e/i:Edit, q:Quit).")
+                self.state.set_status(
+                    "SQL NAV — 1-4/Tab/F6:Panels, i/Enter:Edit, F9/V:Std<->Vim, q:Quit."
+                )
                 return
             if action in (
                 Action.FOCUS_SCHEMA,
                 Action.FOCUS_SQL,
                 Action.FOCUS_GRID,
                 Action.FOCUS_INSPECTOR,
+                Action.NEXT_PANEL,
+                Action.PREV_PANEL,
+                Action.TOGGLE_EDITOR_MODE,
                 Action.HELP,
                 Action.QUIT,
             ):
@@ -728,12 +747,13 @@ class TabulaApp:
             self._open_theme_picker()
             return
         if action == Action.TOGGLE_EDITOR_MODE:
-            self.toggle_editor_mode(persist=True)
+            self.toggle_editor_mode(persist=False)
             return
         if action == Action.FOCUS_SCHEMA:
             self.state.set_active_panel(PanelId.SCHEMA)
             return
         if action == Action.FOCUS_SQL:
+            self.sql_widget.vim_nav_mode = False
             self.state.set_active_panel(PanelId.SQL)
             return
         if action == Action.FOCUS_GRID:
@@ -743,9 +763,11 @@ class TabulaApp:
             self.state.set_active_panel(PanelId.INSPECTOR)
             return
         if action == Action.NEXT_PANEL:
+            self.sql_widget.vim_nav_mode = False
             self.state.cycle_panel(reverse=False)
             return
         if action == Action.PREV_PANEL:
+            self.sql_widget.vim_nav_mode = False
             self.state.cycle_panel(reverse=True)
             return
         if action == Action.TOGGLE_ZOOM:
@@ -873,10 +895,19 @@ class TabulaApp:
 
     def _handle_sql_normal_action(self, action: Action) -> None:
         if action in (Action.ENTER_EDIT_MODE, Action.ACTIVATE):
-            self.state.sql_insert_mode = True
-            self.state.set_status(
-                "SQL Editor: EDIT mode (Ctrl+Enter:Run, Ctrl+Space:Complete, Ctrl+L:Fields, Esc:Nav)."
-            )
+            if self.state.editor_mode == "vim":
+                self.sql_widget.vim_nav_mode = False
+                if action == Action.ENTER_EDIT_MODE:
+                    self.sql_widget.vim.enter_insert(self.state.active_sql_tab)
+                    self.state.set_status("-- VIM INSERT --  Esc:Normal  F9:Std")
+                else:
+                    self.sql_widget.vim.reset_to_normal(self.state.active_sql_tab)
+                    self.state.set_status("-- VIM NORMAL --  i:Insert  Esc:Nav  F9:Std")
+            else:
+                self.state.sql_insert_mode = True
+                self.state.set_status(
+                    "SQL EDIT — ^Enter/F5:Run, ^Space:Complete, ^L:Fields, Esc:Nav, F6:Panel, F9:Vim."
+                )
         elif action == Action.SQL_AUTOCOMPLETE_SMART:
             self._trigger_sql_smart_autocomplete()
         elif action == Action.SQL_AUTOCOMPLETE_FIELDS:
@@ -936,7 +967,7 @@ class TabulaApp:
         vim = self.sql_widget.vim
         tab = self.state.active_sql_tab
 
-        # Global Alt+1..4 panel jumps always work in Vim mode
+        # Global panel jumps & editor-mode switch always work inside Vim mode
         alt_panels = {
             KEY_ALT_1: PanelId.SCHEMA,
             KEY_ALT_2: PanelId.SQL,
@@ -945,7 +976,18 @@ class TabulaApp:
         }
         if key in alt_panels:
             vim.reset_to_normal(tab)
+            self.sql_widget.vim_nav_mode = False
             self.state.set_active_panel(alt_panels[key])
+            return
+
+        if key == curses.KEY_F6:
+            vim.reset_to_normal(tab)
+            self.sql_widget.vim_nav_mode = False
+            self.state.cycle_panel(reverse=False)
+            return
+
+        if key in (curses.KEY_F9, KEY_ALT_V):
+            self.toggle_editor_mode(persist=False)
             return
 
         if key == 17:  # Ctrl+Q always quits cleanly
@@ -957,8 +999,9 @@ class TabulaApp:
             return
 
         # Execution & completion shortcuts work seamlessly in Vim NORMAL, VISUAL, and INSERT modes
+        # Note: with curses.nonl(), Enter sends 13 (\r) while Ctrl+Enter / Ctrl+J sends KEY_CTRL_ENTER or 10 (\n)
         if vim.mode not in (VimMode.COMMAND, VimMode.SEARCH):
-            if key in (KEY_CTRL_ENTER, curses.KEY_F5):
+            if key in (KEY_CTRL_ENTER, 10, curses.KEY_F5):
                 self._execute_active_sql()
                 return
             if key in (0, KEY_CTRL_SPACE):
@@ -1022,13 +1065,15 @@ class TabulaApp:
         elif sig == "cycle_panel":
             self.state.cycle_panel(reverse=(arg == "prev"))
         elif sig == "set_editor_mode":
-            self.toggle_editor_mode(arg, persist=True)
+            self.toggle_editor_mode(arg, persist=False)
         elif sig == "set_theme":
             try:
                 self.apply_theme(arg, persist=True)
                 self.state.set_status(f"Theme '{self.theme.display_name}' applied.", level="success")
             except KeyError:
                 self.state.set_status(f"Unknown theme: '{arg}'. Press T to pick.", level="warn")
+        elif sig == "exit_to_nav":
+            self.sql_widget.vim_nav_mode = True
         elif sig == "quit_app":
             self._request_quit()
 
@@ -1530,8 +1575,9 @@ class TabulaApp:
                 if 0 <= nxt <= 127:
                     seq_chars.append(chr(nxt))
                     tail = "".join(seq_chars)
-                    if tail in ESCAPE_SEQUENCE_MAP:
-                        return ESCAPE_SEQUENCE_MAP[tail]
+                    decoded = decode_escape_sequence(tail)
+                    if decoded is not None:
+                        return decoded
                     if nxt in (ord("~"), ord("u")) or (len(seq_chars) >= 2 and chr(nxt).isalpha()):
                         break
         finally:
@@ -1539,12 +1585,19 @@ class TabulaApp:
 
         if not seq_chars:
             return 27  # Plain ESC key
-        return ESCAPE_SEQUENCE_MAP.get("".join(seq_chars), 27)
+        tail = "".join(seq_chars)
+        decoded_final = decode_escape_sequence(tail)
+        if decoded_final is not None:
+            return decoded_final
+        # Ignore unknown CSI/SS3 sequences (e.g. focus events) instead of triggering ESC
+        if tail[0] in ("[", "O"):
+            return -1
+        return 27
 
     @staticmethod
     def _set_modify_other_keys(enabled: bool) -> None:
-        """Enable/disable xterm modifyOtherKeys mode 1 so Ctrl+Enter is distinct from Enter."""
-        seq = "\x1b[>4;1m" if enabled else "\x1b[>4;0m"
+        """Enable/disable xterm modifyOtherKeys mode 1 + Kitty CSI-u disambiguate so Ctrl+Enter always works."""
+        seq = "\x1b[>4;1m\x1b[>1u" if enabled else "\x1b[<u\x1b[>4;0m"
         try:
             if sys.stdout.isatty():
                 sys.stdout.write(seq)

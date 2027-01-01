@@ -52,7 +52,7 @@ def test_btop_separate_rounded_cards_and_border_pills_render(tmp_path: Path) -> 
 
         app.render_frame(renderer)
         screen = win.render_text()
-        for token in ("╭", "╮", "╰", "╯", "┐1schema┌", "┐2sql┌", "┐3grid┌", "┐users┌", "┘", "└", "▸"):
+        for token in ("╭", "╮", "╰", "╯", "┐1 schema┌", "┐2 sql┌", "┐3 grid┌", "┐users┌", "┘", "└", "▸"):
             assert token in screen, f"Expected btop token {token!r} in rendered frame"
     finally:
         app.close()
@@ -158,6 +158,48 @@ def test_sql_ctrl_space_tables_and_fields_autocomplete(tmp_path: Path) -> None:
         assert "username" in col_names and "email" in col_names
         assert "projects" not in col_names
         app.handle_key(27)
+
+        # 5. Ctrl+Space completes SQL keywords & clauses (SELECT, FROM, WHERE, ORDER BY, GROUP BY, LIMIT, JOIN)
+        tab.set_text("sel")
+        tab.cursor_row, tab.cursor_col = 0, 3
+        app.handle_key(KEY_CTRL_SPACE)
+        assert tab.lines[0] == "SELECT"
+
+        tab.set_text("SELECT * fr")
+        tab.cursor_row, tab.cursor_col = 0, len(tab.lines[0])
+        app.handle_key(KEY_CTRL_SPACE)
+        assert tab.lines[0] == "SELECT * FROM"
+
+        tab.set_text("SELECT * FROM users wh")
+        tab.cursor_row, tab.cursor_col = 0, len(tab.lines[0])
+        app.handle_key(KEY_CTRL_SPACE)
+        assert app.sql_widget.autocomplete.active is True
+        assert app.sql_widget.autocomplete.filtered[0][0] == "WHERE"
+        app.handle_key(13)  # Enter accepts WHERE
+        assert tab.lines[0] == "SELECT * FROM users WHERE"
+
+        tab.set_text("SELECT * FROM users wher")
+        tab.cursor_row, tab.cursor_col = 0, len(tab.lines[0])
+        app.handle_key(KEY_CTRL_SPACE)
+        assert tab.lines[0] == "SELECT * FROM users WHERE"
+
+        tab.set_text("SELECT * FROM users ord")
+        tab.cursor_row, tab.cursor_col = 0, len(tab.lines[0])
+        app.handle_key(KEY_CTRL_SPACE)
+        assert tab.lines[0] == "SELECT * FROM users ORDER BY"
+
+        tab.set_text("SELECT * FROM users ")
+        tab.cursor_row, tab.cursor_col = 0, len(tab.lines[0])
+        app.handle_key(KEY_CTRL_SPACE)
+        assert app.sql_widget.autocomplete.active is True
+        top_clauses = [name for name, _ in app.sql_widget.autocomplete.filtered[:5]]
+        assert "WHERE" in top_clauses and "ORDER BY" in top_clauses and "GROUP BY" in top_clauses
+        app.handle_key(27)
+
+        tab.set_text("SELECT * FROM users ORDER b")
+        tab.cursor_row, tab.cursor_col = 0, len(tab.lines[0])
+        app.handle_key(KEY_CTRL_SPACE)
+        assert tab.lines[0] == "SELECT * FROM users ORDER BY"
     finally:
         app.close()
 

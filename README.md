@@ -76,10 +76,10 @@ python3 -m tabula [db_path] [options]
 | Key | Action |
 |---|---|
 | `1` / `2` / `3` / `4` | Focus Schema / SQL / Grid / Inspector |
-| `Tab` / `Shift-Tab` | Cycle panels |
+| `Tab` / `Shift-Tab` / `F6` | Cycle panels (`F6` works even inside SQL EDIT / Vim INSERT) |
 | `z` | Toggle zoom on active panel |
 | `T` | Open Theme Picker (23 themes, live preview, saved to config) |
-| `V` | Toggle SQL Editor mode: **STANDARD** (Notepad++) ↔ **VIM** (saved to config) |
+| `F9` / `Alt+V` | Toggle SQL Editor mode: **NORMAL** (Notepad++, default on first entry) ↔ **VIM** |
 | `r` | Refresh schema & active table |
 | `I` | Run `PRAGMA integrity_check` |
 | `c` | Open Commit Preview modal |
@@ -95,8 +95,12 @@ python3 -m tabula [db_path] [options]
 - `Space` / `h` / `l`: Collapse/expand category
 - `i`: Toggle internal `sqlite_*` tables
 
-### SQL Editor `[2]` — Standard (Notepad++) & Optional Vim Mode
-Toggle anytime via **`V`** (in normal mode), by clicking the **`V std` / `V vim`** pill on `[2] SQL`'s top border, via **`:set vim`** / **`:set std`**, or with **`--vim`** (persisted to `config.json`).
+### SQL Editor `[2]` — NORMAL (Notepad++) & Optional VIM Mode
+The first time you enter `[2] SQL`, it always starts in **NORMAL** (Notepad++) mode. Press **`F9`** (or **`Alt+V`**, or click the **`F9 NORMAL` / `F9 VIM`** pill) anytime to switch to **VIM** mode, and press **`F9`** again to return to **NORMAL** mode (you can also launch directly in Vim via `--vim`).
+
+**Leaving `[2] SQL` by keyboard**:
+- **Standard mode**: press **`Esc`** (exits `EDIT` → `NAV`, then press `1`/`3`/`4`/`Tab`/`q`), or press **`F6`** / **`Alt+1..4`** directly.
+- **Vim mode**: from `INSERT` press **`Esc`** → Vim **`NORMAL`**; from clean `NORMAL` press **`Esc`** again → **`NAV`** (`1`/`3`/`4`/`Tab`/`q`), or leave directly with **`Tab`**, **`F6`**, **`Ctrl+W h/j/k/l`**, or **`Alt+1..4`**.
 
 **Standard Mode (Notepad++ — directly editable on focus):**
 - `Esc` / `Alt+1..4`: Exit to panel navigation / jump directly to panels 1–4

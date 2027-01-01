@@ -42,7 +42,7 @@ class DataGridWidget(Panel):
 
     def top_left_pills(self) -> Sequence[BorderPill]:
         grid = self._state.grid
-        pills = [BorderPill(hotkey="3", label="grid", active=True)]
+        pills = [BorderPill(hotkey="3", label=" grid", active=True)]
         if grid.source_table:
             pills.append(BorderPill(hotkey="", label=grid.source_table, active=True))
         elif grid.columns:

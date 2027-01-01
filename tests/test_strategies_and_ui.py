@@ -57,9 +57,9 @@ def test_headless_app_render_and_staging_commit_flow() -> None:
         # Initial render should show btop cards (schema, sql, grid) and status bar without errors
         app.render_frame(renderer)
         screen = win.render_text()
-        assert "1schema" in screen
-        assert "2sql" in screen
-        assert "3grid" in screen
+        assert "1 schema" in screen
+        assert "2 sql" in screen
+        assert "3 grid" in screen
         assert "TABULA" in screen
 
         # Switch to Inspector [4] and zoom

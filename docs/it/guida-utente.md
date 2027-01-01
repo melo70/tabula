@@ -134,11 +134,16 @@ Mostra tutti gli oggetti letti da `sqlite_master` divisi in quattro categorie ri
 
 Un vero editor multi-scheda per scrivere, formattare ed eseguire query SQLite con **due modalità selezionabili dall'utente** e salvate automaticamente in `~/.config/tabula/config.json`:
 
-- **Cambio modalità in qualsiasi momento**: premi **`V`** (maiuscola) fuori dall'inserimento, clicca sulla pillola **`V std` / `V vim`** sul bordo in alto a destra di `[2] SQL`, usa **`:set vim`** / **`:set std`** in Vim, oppure avvia con **`--vim`** (`--editor-mode vim`).
-- **Autocompletamento intelligente con `Ctrl+Space` (Tabelle, Viste e Campi)** *(attivo in entrambe le modalità)*:
+- **Avvio in NORMAL e switch rapido con `F9`**: la prima volta che entri in `[2] SQL` sei sempre in modalità **NORMAL** (Notepad++). Premi **`F9`** (o `Alt+V`, oppure clicca la pillola **`F9 NORMAL` / `F9 VIM`** in alto a destra) per passare a **VIM**, e ripremi **`F9`** per tornare a **NORMAL** (puoi anche avviare direttamente in Vim con `--vim`).
+- **Uscire da `[2] SQL` verso le altre schede da tastiera**:
+  - In **Standard (`EDIT`)**: premi **`Esc`** per passare a `NAV` (poi **`1`**, **`3`**, **`4`**, **`Tab`**, **`q`** funzionano subito), oppure premi direttamente **`F6`** (prossima scheda) o **`Alt+1..4`**.
+  - In **Vim**: da `INSERT` premi **`Esc`** per tornare in Vim **`NORMAL`**; da `NORMAL` pulito premi di nuovo **`Esc`** per passare a `NAV` (poi **`1`**, **`3`**, **`4`**, **`Tab`**, **`q`** funzionano subito), oppure esci direttamente da `NORMAL` con **`Tab`**, **`F6`**, **`Ctrl+W h/j/k/l`** o **`Alt+1..4`**.
+- **Autocompletamento intelligente con `Ctrl+Space` (Parole chiave SQL, Tabelle, Viste e Campi)** *(attivo in entrambe le modalità)*:
+  - A inizio istruzione (`sel`, `upd`, `ins`, `del`, `cre`, o buffer vuoto): suggerisce e completa le **parole chiave SQL** (`SELECT`, `INSERT INTO`, `UPDATE`, `DELETE FROM`, `WITH`, `CREATE TABLE`, `PRAGMA`, ecc.).
   - Dopo `FROM`, `JOIN`, `UPDATE`, `INTO`: suggerisce tutte le **tabelle e viste** del database con conteggio righe.
+  - Dopo `FROM <tabella> ` o digitando clausole (`fr`, `wh`, `ord`, `gro`, `hav`, `lim`, `lef`, `ORDER b`): propone e completa **clausole e funzioni SQL** (`FROM`, `WHERE`, `ORDER BY`, `GROUP BY`, `HAVING`, `LIMIT`, `LEFT JOIN`, `COUNT(`, ecc.).
   - Dopo `tabella.` o `alias.` (es. `c.` o `customers.`): suggerisce solo i **campi** di quella tabella con tipo e badge `PK`/`NN`.
-  - In tutti gli altri contesti (`SELECT`, `WHERE`, `ORDER BY`, ecc.): suggerisce sia i **campi della tabella attiva** sia tutte le **tabelle/viste**, filtrati dal vivo mentre scrivi (`Enter` inserisce, `Ctrl+A` inserisce tutti i campi, `Esc` chiude).
+  - In tutti gli altri contesti (`SELECT`, `WHERE`, `ORDER BY`, ecc.): suggerisce **campi della tabella attiva**, **tabelle/viste** e **parole chiave SQL**, filtrati dal vivo mentre scrivi (`Enter` inserisce, `Ctrl+A` inserisce tutti i campi, `Esc` chiude).
 - **Risoluzione campi tabella con `Ctrl+L` (+ espansione `*`)** *(attivo in entrambe le modalità)*:
   - Risolve direttamente i campi della tabella corrente (o di quella referenziata in SQL).
   - **Bonus**: se il cursore si trova su `*` (es. `SELECT *| FROM customers`), `Ctrl+L` espande automaticamente `*` nella lista completa delle colonne (`id, full_name, email, ...`)!

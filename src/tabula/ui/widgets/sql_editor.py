@@ -110,8 +110,93 @@ _TABLE_REF_RE = re.compile(
     re.IGNORECASE,
 )
 _TABLE_CONTEXT_RE = re.compile(
-    r"(?:\b(?:FROM|JOIN|UPDATE|INTO|TABLE)\s*|\bPRAGMA\s+table_info\s*\(\s*)$",
+    r"(?:\b(?:FROM|JOIN|UPDATE|INTO|TABLE)\s+|\bPRAGMA\s+table_info\s*\(\s*)$",
     re.IGNORECASE,
+)
+_STMT_START_RE = re.compile(r"(?:^|;)(?:\s|--[^\n]*\n)*$")
+_ORDER_GROUP_RE = re.compile(r"\b(?:ORDER|GROUP)\s+$", re.IGNORECASE)
+_JOIN_MODIFIER_RE = re.compile(r"\b(?:LEFT|RIGHT|INNER|OUTER|CROSS)\s+$", re.IGNORECASE)
+_AFTER_FROM_TABLE_RE = re.compile(
+    r"\b(?:FROM|JOIN)\s+(?:\"[^\"]+\"|`[^`]+`|[A-Za-z_][A-Za-z0-9_]*)(?:\s+(?:AS\s+)?[A-Za-z_][A-Za-z0-9_]*)?\s+$",
+    re.IGNORECASE,
+)
+
+_SQL_STMT_KEYWORDS: tuple[tuple[str, str], ...] = (
+    ("SELECT", "SQL"),
+    ("INSERT INTO", "SQL"),
+    ("UPDATE", "SQL"),
+    ("DELETE FROM", "SQL"),
+    ("WITH", "SQL"),
+    ("CREATE TABLE", "SQL"),
+    ("CREATE VIEW", "SQL"),
+    ("CREATE INDEX", "SQL"),
+    ("CREATE TRIGGER", "SQL"),
+    ("ALTER TABLE", "SQL"),
+    ("DROP TABLE", "SQL"),
+    ("DROP VIEW", "SQL"),
+    ("DROP INDEX", "SQL"),
+    ("PRAGMA", "SQL"),
+    ("EXPLAIN QUERY PLAN", "SQL"),
+    ("BEGIN", "SQL"),
+    ("COMMIT", "SQL"),
+    ("ROLLBACK", "SQL"),
+    ("VACUUM", "SQL"),
+)
+
+_SQL_CLAUSE_KEYWORDS: tuple[tuple[str, str], ...] = (
+    ("WHERE", "CLAUSE"),
+    ("ORDER BY", "CLAUSE"),
+    ("GROUP BY", "CLAUSE"),
+    ("HAVING", "CLAUSE"),
+    ("LIMIT", "CLAUSE"),
+    ("OFFSET", "CLAUSE"),
+    ("FROM", "CLAUSE"),
+    ("JOIN", "CLAUSE"),
+    ("LEFT JOIN", "CLAUSE"),
+    ("INNER JOIN", "CLAUSE"),
+    ("CROSS JOIN", "CLAUSE"),
+    ("ON", "CLAUSE"),
+    ("USING", "CLAUSE"),
+    ("SELECT", "SQL"),
+    ("DISTINCT", "SQL"),
+    ("AND", "SQL"),
+    ("OR", "SQL"),
+    ("NOT", "SQL"),
+    ("IN", "SQL"),
+    ("LIKE", "SQL"),
+    ("BETWEEN", "SQL"),
+    ("IS NULL", "SQL"),
+    ("IS NOT NULL", "SQL"),
+    ("EXISTS", "SQL"),
+    ("AS", "SQL"),
+    ("ASC", "SQL"),
+    ("DESC", "SQL"),
+    ("SET", "CLAUSE"),
+    ("VALUES", "CLAUSE"),
+    ("INTO", "CLAUSE"),
+    ("UNION", "CLAUSE"),
+    ("UNION ALL", "CLAUSE"),
+    ("CASE", "SQL"),
+    ("WHEN", "SQL"),
+    ("THEN", "SQL"),
+    ("ELSE", "SQL"),
+    ("END", "SQL"),
+    ("NULL", "SQL"),
+    ("COUNT(", "FUNC"),
+    ("SUM(", "FUNC"),
+    ("AVG(", "FUNC"),
+    ("MIN(", "FUNC"),
+    ("MAX(", "FUNC"),
+    ("ROUND(", "FUNC"),
+    ("COALESCE(", "FUNC"),
+    ("IFNULL(", "FUNC"),
+    ("LOWER(", "FUNC"),
+    ("UPPER(", "FUNC"),
+    ("LENGTH(", "FUNC"),
+    ("SUBSTR(", "FUNC"),
+    ("DATE(", "FUNC"),
+    ("DATETIME(", "FUNC"),
+    ("STRFTIME(", "FUNC"),
 )
 
 
@@ -165,6 +250,7 @@ class SqlEditorWidget(Panel):
         super().__init__(PanelId.SQL, state)
         self.autocomplete = AutocompletePopup()
         self.vim = VimEngine(state)
+        self.vim_nav_mode: bool = False
         self._last_inner: Rect | None = None
         self._last_tab_spans: list[tuple[int, int, int]] = []
         self._last_popup_inner: Rect | None = None
@@ -176,8 +262,8 @@ class SqlEditorWidget(Panel):
 
     def top_left_pills(self) -> Sequence[BorderPill]:
         return (
-            BorderPill(hotkey="2", label="sql", active=True),
-            BorderPill(hotkey="4", label="inspector", active=False),
+            BorderPill(hotkey="2", label=" sql", active=True),
+            BorderPill(hotkey="4", label=" inspector", active=False),
         )
 
     def top_right_pills(self) -> Sequence[BorderPill]:
@@ -185,15 +271,19 @@ class SqlEditorWidget(Panel):
         dirty = "*" if tab.dirty else ""
         is_vim = self._state.editor_mode == "vim"
         if is_vim:
-            mode_label = f"{self.vim.mode.value}{dirty}"
-            mode_active = self.vim.mode in (
-                VimMode.INSERT,
-                VimMode.VISUAL,
-                VimMode.VISUAL_LINE,
-                VimMode.COMMAND,
-                VimMode.SEARCH,
-            )
-            engine_pill = BorderPill(hotkey="V", label=" vim", active=True)
+            if self.vim_nav_mode:
+                mode_label = f"NAV{dirty}"
+                mode_active = False
+            else:
+                mode_label = f"{self.vim.mode.value}{dirty}"
+                mode_active = self.vim.mode in (
+                    VimMode.INSERT,
+                    VimMode.VISUAL,
+                    VimMode.VISUAL_LINE,
+                    VimMode.COMMAND,
+                    VimMode.SEARCH,
+                )
+            engine_pill = BorderPill(hotkey="F9", label=" VIM", active=True)
         else:
             mode_str = (
                 "OVR"
@@ -202,7 +292,7 @@ class SqlEditorWidget(Panel):
             )
             mode_label = f"{mode_str}{dirty}"
             mode_active = self._state.sql_insert_mode
-            engine_pill = BorderPill(hotkey="V", label=" std", active=False)
+            engine_pill = BorderPill(hotkey="F9", label=" NORMAL", active=False)
         return (
             engine_pill,
             BorderPill(hotkey="", label=mode_label, active=mode_active),
@@ -251,10 +341,10 @@ class SqlEditorWidget(Panel):
             return None
         return (tab.scroll_row, editor_h, len(tab.lines))
 
-    # --- Ctrl+Space Smart Autocomplete (Tables, Views & Columns) ---
+    # --- Ctrl+Space Smart Autocomplete (SQL Keywords, Tables, Views & Columns) ---
 
     def trigger_smart_autocomplete(self, lookup_table: TableDetailsLookup) -> str:
-        """Context-aware Ctrl+Space completion for tables, views, and table columns."""
+        """Context-aware Ctrl+Space completion for SQL keywords, tables, views, and columns."""
         tab = self._state.active_sql_tab
         self._clamp_cursor(tab)
 
@@ -270,9 +360,49 @@ class SqlEditorWidget(Panel):
                 prefix_start=prefix_start,
                 prefix=prefix,
                 include_tables=False,
+                include_keywords=False,
             )
 
-        # Case 2: Table clause context (`FROM `, `JOIN `, `UPDATE `, `INTO `) -> Tables & Views
+        # Case 2: Start of SQL statement (empty buffer or right after ';') -> SQL statement keywords
+        if _STMT_START_RE.search(text_before_word):
+            stmt_items = list(_SQL_STMT_KEYWORDS)
+            existing = {k.lower() for k, _ in stmt_items}
+            for kw, meta in _SQL_CLAUSE_KEYWORDS:
+                if kw.lower() not in existing:
+                    stmt_items.append((kw, meta))
+            return self._present_completion(
+                header="SQL Keywords",
+                table_name="",
+                prefix_start=prefix_start,
+                prefix=prefix,
+                items=stmt_items,
+                column_names=[],
+            )
+
+        # Case 3: `ORDER ` or `GROUP ` -> prioritize `BY`
+        if _ORDER_GROUP_RE.search(text_before_word):
+            return self._present_completion(
+                header="SQL Clause",
+                table_name="",
+                prefix_start=prefix_start,
+                prefix=prefix,
+                items=[("BY", "CLAUSE")],
+                column_names=[],
+            )
+
+        # Case 4: `LEFT ` / `INNER ` / `CROSS ` / `RIGHT ` / `OUTER ` -> prioritize `JOIN`
+        if _JOIN_MODIFIER_RE.search(text_before_word):
+            join_items = [("JOIN", "CLAUSE"), ("OUTER JOIN", "CLAUSE")]
+            return self._present_completion(
+                header="SQL Clause",
+                table_name="",
+                prefix_start=prefix_start,
+                prefix=prefix,
+                items=join_items,
+                column_names=[],
+            )
+
+        # Case 5: Table clause context (`FROM `, `JOIN `, `UPDATE `, `INTO `) -> Tables & Views
         if _TABLE_CONTEXT_RE.search(text_before_word):
             table_items = self._build_table_items()
             if not table_items:
@@ -287,13 +417,17 @@ class SqlEditorWidget(Panel):
                 column_names=[],
             )
 
-        # Case 3: General SQL context -> Columns of active/referenced table(s) + Tables & Views
+        # Case 6: General SQL context -> Columns + Tables & Views + SQL Keywords/Clauses
+        # When directly after `FROM <table> `, prioritize SQL clauses (`WHERE`, `ORDER BY`, `GROUP BY`, `LIMIT`, `JOIN`)
+        keywords_first = bool(_AFTER_FROM_TABLE_RE.search(text_before_word))
         return self._open_columns_completion(
             lookup_table,
             alias=None,
             prefix_start=prefix_start,
             prefix=prefix,
             include_tables=True,
+            include_keywords=True,
+            keywords_first=keywords_first,
         )
 
     # --- Ctrl+L Current Table Field Resolver (+ `*` expansion) ---
@@ -367,6 +501,8 @@ class SqlEditorWidget(Panel):
         prefix_start: int,
         prefix: str,
         include_tables: bool,
+        include_keywords: bool = False,
+        keywords_first: bool = False,
     ) -> str:
         tab = self._state.active_sql_tab
         details = self._resolve_primary_table(lookup_table, tab.text, alias=alias)
@@ -376,20 +512,42 @@ class SqlEditorWidget(Panel):
         header = "Complete"
         tbl_name = ""
 
+        if include_keywords and keywords_first:
+            header = "SQL Clauses & Fields"
+            items.extend(_SQL_CLAUSE_KEYWORDS)
+
         if details is not None and details.columns:
             tbl_name = details.name
-            header = f"Fields & Tables ({details.name})" if include_tables else f"Fields: {details.name}"
+            if not (include_keywords and keywords_first):
+                if include_tables and include_keywords:
+                    header = f"SQL, Fields & Tables ({details.name})"
+                elif include_tables:
+                    header = f"Fields & Tables ({details.name})"
+                else:
+                    header = f"Fields: {details.name}"
             col_items = self._format_column_items(details)
-            items.extend(col_items)
+            existing = {name.lower() for name, _ in items}
+            for col_name, col_meta in col_items:
+                if col_name.lower() not in existing:
+                    items.append((col_name, col_meta))
+                    existing.add(col_name.lower())
             col_names = [c.name for c in details.columns]
-        elif include_tables:
-            header = "Tables & Views"
+        elif include_tables and not (include_keywords and keywords_first):
+            header = "SQL & Tables" if include_keywords else "Tables & Views"
 
         if include_tables:
             existing = {name.lower() for name, _ in items}
             for t_name, t_meta in self._build_table_items():
                 if t_name.lower() not in existing:
                     items.append((t_name, t_meta))
+                    existing.add(t_name.lower())
+
+        if include_keywords and not keywords_first:
+            existing = {name.lower() for name, _ in items}
+            for kw, meta in _SQL_CLAUSE_KEYWORDS:
+                if kw.lower() not in existing:
+                    items.append((kw, meta))
+                    existing.add(kw.lower())
 
         if not items:
             self.autocomplete.close()
@@ -1302,15 +1460,24 @@ class SqlEditorWidget(Panel):
         tab = self._state.active_sql_tab
         self._clamp_cursor(tab)
 
-        # Show internal status line for Vim command/search/pending status or query execution message
+        # Show internal mode/status bar clearly in Vim mode, NAV mode, or after query execution
         vim_footer = ""
         if self._state.editor_mode == "vim":
-            if (
-                self.vim.mode in (VimMode.COMMAND, VimMode.SEARCH, VimMode.VISUAL, VimMode.VISUAL_LINE)
-                or self.vim.count_buf
-                or self.vim.pending
-            ):
+            if self.vim_nav_mode:
+                vim_footer = "-- SQL NAV --  1-4/Tab/F6:Panels  i/↵:Vim  F9:NORMAL"
+            elif self.vim.mode in (VimMode.COMMAND, VimMode.SEARCH):
                 vim_footer = self.vim.status_indicator
+            elif self.vim.mode == VimMode.INSERT:
+                vim_footer = "-- VIM INSERT --  Esc:Vim Cmd  ^↵/F5:Run  F9:NORMAL"
+            elif self.vim.mode in (VimMode.VISUAL, VimMode.VISUAL_LINE):
+                vim_footer = f"{self.vim.status_indicator}  d/y/c/>/<  ^↵:Run Sel  F9:NORMAL"
+            else:
+                vim_footer = f"-- VIM {self.vim.mode.value} --  i:Insert  Esc:Nav(1-4)  F6/Tab:Panels  F9:NORMAL"
+                if self.vim.count_buf or self.vim.pending:
+                    vim_footer = f"{self.vim.status_indicator}  i:Insert  F9:NORMAL"
+        elif focused and not self._state.sql_insert_mode:
+            vim_footer = "-- SQL NAV --  1-4/Tab/F6:Panels  i/↵:Edit  F9:VIM"
+
         has_footer = (bool(vim_footer) or bool(tab.last_message)) and inner.height >= 3
         editor_h = inner.height - 2 if has_footer else inner.height - 1
         editor_y = inner.y + 1

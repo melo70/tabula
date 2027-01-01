@@ -256,12 +256,18 @@ class VimEngine:
     def _handle_normal_key(self, key: int, tab: SqlTabState) -> VimOutcome:
         self._clamp_normal(tab)
 
-        # Esc clears any pending operator/count
+        # Esc clears pending operator/count, or exits clean NORMAL into SQL NAV (1-4/Tab/q work)
         if key == 27:
+            had_pending = bool(self.count_buf or self.pending)
             self.count_buf = ""
             self.pending = ""
             self._recording_dot.clear()
             tab.clear_selection()
+            if not had_pending:
+                return VimOutcome(
+                    signal="exit_to_nav",
+                    message="SQL NAV — 1-4/Tab/F6:Panels, i/Enter:Vim, F9/V:Std<->Vim, q:Quit",
+                )
             return VimOutcome()
 
         # Tab / Shift-Tab cycles panels cleanly from Vim NORMAL mode

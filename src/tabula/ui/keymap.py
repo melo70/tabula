@@ -37,17 +37,85 @@ KEY_ALT_N = 0x101A
 KEY_ALT_U = 0x101B
 KEY_ALT_D = 0x101C
 KEY_ALT_J = 0x101D
+KEY_ALT_V = 0x101E
 
 # Map ANSI CSI/SS3/Alt escape tails (bytes after ESC) to synthetic key codes
 ESCAPE_SEQUENCE_MAP: dict[str, int] = {
-    # Ctrl+Enter (xterm modifyOtherKeys, kitty/CSI-u, Ghostty, WezTerm, VSCode, GNOME Terminal)
+    # Standard arrows, Home/End, Insert/Delete, PgUp/PgDn, Shift-Tab (CSI & SS3 — needed under Kitty CSI-u)
+    "[A": curses.KEY_UP,
+    "[B": curses.KEY_DOWN,
+    "[C": curses.KEY_RIGHT,
+    "[D": curses.KEY_LEFT,
+    "OA": curses.KEY_UP,
+    "OB": curses.KEY_DOWN,
+    "OC": curses.KEY_RIGHT,
+    "OD": curses.KEY_LEFT,
+    "[1;1A": curses.KEY_UP,
+    "[1;1B": curses.KEY_DOWN,
+    "[1;1C": curses.KEY_RIGHT,
+    "[1;1D": curses.KEY_LEFT,
+    "[H": curses.KEY_HOME,
+    "[F": curses.KEY_END,
+    "OH": curses.KEY_HOME,
+    "OF": curses.KEY_END,
+    "[1~": curses.KEY_HOME,
+    "[4~": curses.KEY_END,
+    "[7~": curses.KEY_HOME,
+    "[8~": curses.KEY_END,
+    "[1;1H": curses.KEY_HOME,
+    "[1;1F": curses.KEY_END,
+    "[2~": curses.KEY_IC,
+    "[3~": curses.KEY_DC,
+    "[5~": curses.KEY_PPAGE,
+    "[6~": curses.KEY_NPAGE,
+    "[Z": curses.KEY_BTAB,
+    # Function keys F1..F12 (SS3, CSI, and Kitty CSI-u variants)
+    "OP": curses.KEY_F1,
+    "OQ": curses.KEY_F2,
+    "OR": curses.KEY_F3,
+    "OS": curses.KEY_F4,
+    "[P": curses.KEY_F1,
+    "[Q": curses.KEY_F2,
+    "[R": curses.KEY_F3,
+    "[S": curses.KEY_F4,
+    "[1P": curses.KEY_F1,
+    "[1Q": curses.KEY_F2,
+    "[1R": curses.KEY_F3,
+    "[1S": curses.KEY_F4,
+    "[11~": curses.KEY_F1,
+    "[12~": curses.KEY_F2,
+    "[13~": curses.KEY_F3,
+    "[14~": curses.KEY_F4,
+    "[15~": curses.KEY_F5,
+    "[17~": curses.KEY_F6,
+    "[18~": curses.KEY_F7,
+    "[19~": curses.KEY_F8,
+    "[20~": curses.KEY_F9,
+    "[20;1~": curses.KEY_F9,
+    "[21~": curses.KEY_F10,
+    "[23~": curses.KEY_F11,
+    "[24~": curses.KEY_F12,
+    # Ctrl+Enter (xterm modifyOtherKeys, kitty/CSI-u, Ghostty, WezTerm, VSCode, Windows Terminal)
     "[13;5u": KEY_CTRL_ENTER,
+    "[13;5;13u": KEY_CTRL_ENTER,
+    "[13;5:1u": KEY_CTRL_ENTER,
     "[27;5;13~": KEY_CTRL_ENTER,
     "[13;5~": KEY_CTRL_ENTER,
+    "[10;5u": KEY_CTRL_ENTER,
+    "[27;5;10~": KEY_CTRL_ENTER,
     "OM": KEY_CTRL_ENTER,
-    # Ctrl+Space (CSI-u & modifyOtherKeys)
+    # Plain keys under Kitty keyboard protocol (flag 1: disambiguate escape codes)
+    "[27u": 27,
+    "[13u": 13,
+    "[9u": 9,
+    "[9;2u": curses.KEY_BTAB,
+    "[127u": 127,
+    # Ctrl+Space & Ctrl+/ (CSI-u & modifyOtherKeys)
     "[32;5u": KEY_CTRL_SPACE,
     "[27;5;32~": KEY_CTRL_SPACE,
+    "[47;5u": 31,
+    "[27;5;47~": 31,
+    "[95;5u": 31,
     # Ctrl+Arrows
     "[1;5A": KEY_CTRL_UP,
     "[1;5B": KEY_CTRL_DOWN,
@@ -80,12 +148,13 @@ ESCAPE_SEQUENCE_MAP: dict[str, int] = {
     "2": KEY_ALT_2,
     "3": KEY_ALT_3,
     "4": KEY_ALT_4,
-    # Alt+P / Alt+N (SQL query history), Alt+U (uppercase), Alt+D (delete line), Alt+J (join lines)
+    # Alt+P / Alt+N (SQL query history), Alt+U (uppercase), Alt+D (delete line), Alt+J (join), Alt+V (Vim/Std)
     "p": KEY_ALT_P,
     "n": KEY_ALT_N,
     "u": KEY_ALT_U,
     "d": KEY_ALT_D,
     "j": KEY_ALT_J,
+    "v": KEY_ALT_V,
 }
 
 # Map ncurses terminfo extended key names (curses.keyname) to synthetic keys
@@ -107,6 +176,75 @@ TERMINFO_KEYNAME_MAP: dict[bytes, int] = {
     b"kPRV5": KEY_CTRL_PGUP,
     b"kNXT5": KEY_CTRL_PGDN,
 }
+
+
+def decode_escape_sequence(tail: str) -> int | None:
+    """Decode ANSI CSI/SS3, xterm modifyOtherKeys, and Kitty CSI-u sequences after ESC."""
+    direct = ESCAPE_SEQUENCE_MAP.get(tail)
+    if direct is not None:
+        return direct
+
+    code: int | None = None
+    mod: int = 1
+
+    # Kitty CSI-u: `[<code>u` or `[<code>;<mod>u` (strip optional `:event` / `;shifted`)
+    if tail.startswith("[") and tail.endswith("u"):
+        parts = tail[1:-1].split(";")
+        try:
+            code = int(parts[0].split(":")[0])
+            mod = int(parts[1].split(":")[0]) if len(parts) >= 2 and parts[1] else 1
+        except ValueError:
+            return None
+    # xterm modifyOtherKeys: `[27;<mod>;<code>~`
+    elif tail.startswith("[27;") and tail.endswith("~"):
+        parts = tail[1:-1].split(";")
+        if len(parts) == 3:
+            try:
+                mod = int(parts[1])
+                code = int(parts[2])
+            except ValueError:
+                return None
+
+    if code is None:
+        return None
+
+    mod_bits = max(0, mod - 1)
+    has_shift = bool(mod_bits & 1)
+    has_alt = bool(mod_bits & 2)
+    has_ctrl = bool(mod_bits & 4)
+
+    if code == 27 and not (has_ctrl or has_alt):
+        return 27
+    if code in (13, 10):
+        return KEY_CTRL_ENTER if has_ctrl else 13
+    if code == 32 and has_ctrl:
+        return KEY_CTRL_SPACE
+    if code == 9:
+        return curses.KEY_BTAB if has_shift else 9
+    if code == 127 and not (has_ctrl or has_alt):
+        return 127
+    if code in (47, 95) and has_ctrl:
+        return 31  # Ctrl+/
+    if has_ctrl and not has_alt:
+        if 97 <= code <= 122:
+            return code - 96  # Ctrl+a..z -> 1..26
+        if 65 <= code <= 90:
+            return code - 64  # Ctrl+A..Z -> 1..26
+    if has_alt and not has_ctrl:
+        alt_map = {
+            ord("1"): KEY_ALT_1,
+            ord("2"): KEY_ALT_2,
+            ord("3"): KEY_ALT_3,
+            ord("4"): KEY_ALT_4,
+            ord("d"): KEY_ALT_D,
+            ord("j"): KEY_ALT_J,
+            ord("n"): KEY_ALT_N,
+            ord("p"): KEY_ALT_P,
+            ord("u"): KEY_ALT_U,
+            ord("v"): KEY_ALT_V,
+        }
+        return alt_map.get(code)
+    return None
 
 
 def normalize_curses_key(key: int) -> int:
@@ -196,12 +334,15 @@ class KeyMap:
         if key == -1:
             return Action.NOOP
 
-        # Alt+1..4 always switch panels immediately (even from inside SQL edit mode)
+        # Global function/Alt keys that work everywhere (including inside SQL edit mode)
         alt_panel_map: dict[int, Action] = {
             KEY_ALT_1: Action.FOCUS_SCHEMA,
             KEY_ALT_2: Action.FOCUS_SQL,
             KEY_ALT_3: Action.FOCUS_GRID,
             KEY_ALT_4: Action.FOCUS_INSPECTOR,
+            curses.KEY_F6: Action.NEXT_PANEL,
+            curses.KEY_F9: Action.TOGGLE_EDITOR_MODE,
+            KEY_ALT_V: Action.TOGGLE_EDITOR_MODE,
         }
         if key in alt_panel_map:
             return alt_panel_map[key]
@@ -326,6 +467,7 @@ class KeyMap:
 
         elif panel == PanelId.SQL:
             sql_map: dict[int, Action] = {
+                10: Action.EXECUTE_SQL,  # Ctrl+J / Ctrl+Enter on legacy terminals
                 ord("i"): Action.ENTER_EDIT_MODE,
                 ord("e"): Action.ENTER_EDIT_MODE,
                 0: Action.SQL_AUTOCOMPLETE_SMART,
@@ -365,15 +507,15 @@ class KeyMap:
         vim_mode: str = "NORMAL",
     ) -> list[tuple[str, str]]:
         """Return contextual (key, label) pairs for the bottom status bar."""
-        if panel == PanelId.SQL and editor_mode == "vim":
+        if panel == PanelId.SQL and editor_mode == "vim" and vim_mode != "NAV":
             if vim_mode == "INSERT":
                 return [
-                    ("Esc", "Normal"),
-                    ("^Enter/F5", "Run"),
-                    ("^Space", "Complete"),
+                    ("Esc", "Vim Cmd"),
+                    ("^↵/F5", "Run"),
+                    ("^Space", "Compl"),
                     ("^L", "Fields"),
-                    ("Alt+1-4", "Panels"),
-                    ("^S/^O", "Save/Open"),
+                    ("F6", "Panel"),
+                    ("F9", "NORMAL"),
                 ]
             if vim_mode in ("VISUAL", "V-LINE"):
                 return [
@@ -381,8 +523,8 @@ class KeyMap:
                     (">/<", "Indent"),
                     ("gc", "Comment"),
                     ("u/U/~", "Case"),
-                    ("^Enter", "Run Sel"),
-                    ("Esc", "Normal"),
+                    ("^↵/F5", "Run Sel"),
+                    ("F9", "NORMAL"),
                 ]
             if vim_mode in ("CMD", "SEARCH"):
                 return [
@@ -391,38 +533,36 @@ class KeyMap:
                     (":run", "Run SQL"),
                     (":w/:e", "Save/Open"),
                     (":%s/a/b/g", "Replace"),
-                    (":set std", "Std Mode"),
+                    ("F9", "NORMAL"),
                 ]
             return [
                 ("i/a/o", "Insert"),
-                ("v/V", "Visual"),
-                ("dd/yyp", "Del/Dup"),
-                ("u/^R", "Undo/Redo"),
-                (":", "Cmd"),
-                ("/", "Find"),
-                ("^Enter/F5", "Run"),
+                ("Esc", "Nav/Panels"),
+                ("Tab/F6", "Panels"),
+                ("F9", "NORMAL"),
+                ("^↵/F5", "Run"),
                 ("^Space/^L", "Compl/Col"),
-                ("Tab/^W", "Panels"),
+                ("dd/yyp", "Del/Dup"),
+                (":", "Cmd"),
             ]
 
         if panel == PanelId.SQL and sql_insert_mode:
             return [
-                ("Esc/Alt+1-4", "Panels"),
-                ("^Enter/F5", "Run"),
-                ("^Space", "Complete"),
+                ("Esc", "Nav/Panels"),
+                ("F6", "Panel"),
+                ("F9", "VIM"),
+                ("^↵/F5", "Run"),
+                ("^Space", "Compl"),
                 ("^L", "Fields"),
                 ("^D/^K", "Dup/Del"),
                 ("Alt+J", "Join"),
-                ("^F/^H", "Find/Repl"),
-                ("^C/^X/^V", "Clip"),
-                ("^Z/^Y", "Undo/Redo"),
             ]
 
         common = [
-            ("1-4/Tab", "Panels"),
+            ("1-4/Tab/F6", "Panels"),
             ("z", "Zoom"),
             ("T", "Theme"),
-            ("V", "Vim/Std"),
+            ("F9", "NORMAL↔VIM"),
             ("c", "Commit"),
             ("?", "Help"),
             ("q", "Quit"),
