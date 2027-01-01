@@ -5,11 +5,13 @@
 ## Features
 
 - **Zero runtime dependencies**: Pure Python 3.11+ (`curses`, `sqlite3`, standard library only). Ideal for SSH sessions, minimal containers, and servers.
-- **Dashboard layout with zoom & resilient resize**:
+- **btop-inspired dashboard with rounded borders & closed junctions**:
+  - Seamless rounded corners (`╭ ╮ ╰ ╯`) and closed shared-border intersections (`┬ ┴ ├ ┤ ┼`) with zero gaps.
   - `[1] Schema`: Collapsible SQLite object tree (Tables, Views, Indexes, Triggers, optional `sqlite_*` internal tables) with row counts.
-  - `[2] SQL`: Multi-tab SQL editor with session query history, keyword highlighting, and automatic schema refresh after DDL (`CREATE` / `ALTER` / `DROP`).
-  - `[3] Grid`: Paginated Data Grid with column sorting, `WHERE` filtering, and safe in-memory staging (`[+]` INSERT, `[~]` UPDATE, `[-]` DELETE).
+  - `[2] SQL`: Notepad++-inspired multi-tab SQL editor with `Ctrl+L` current-table field autocomplete, `Ctrl+Enter` / `F5` query execution (selection or buffer), `Shift+Arrows` selection, `Ctrl+C`/`X`/`V` clipboard, `Ctrl+Z`/`Y` undo/redo, `Ctrl+D` duplicate line, `Ctrl+K` delete line, `Alt+Up`/`Down` move line, `Ctrl+/` comment toggle, `Ctrl+F`/`H`/`G` find/replace/goto, `Ctrl+S`/`O` save/open `.sql`, bracket matching, and auto-indent.
+  - `[3] Grid`: Navigable Data Grid (for tables and SQL query results) with full current-record highlighting (`▸`), Record Viewer (`v`/`Space`), sorting, `WHERE` filtering, and safe in-memory staging (`[+]` INSERT, `[~]` UPDATE, `[-]` DELETE).
   - `[4] Inspector`: PRAGMA metadata tabs for Columns, Indexes, Foreign Keys, Triggers, DDL, plus `PRAGMA integrity_check`.
+- **13 Built-In Color Themes + Persistent Config**: Press `T` for a live-preview Theme Picker (`btop_dark`, `dracula`, `nord`, `gruvbox`, `monokai`, `tokyo_night`, `catppuccin`, `solarized_dark`, `one_dark`, `matrix`, `cyberpunk`, `amber_crt`, `crimson_ember`) persisted automatically to `~/.config/tabula/config.json`.
 - **Safe Staging & Commit Preview**:
   - Edits, inserts, and deletes stay in memory until explicitly committed.
   - Reversible staging edits via Command Pattern (`u` Undo / `U` Redo).
@@ -54,7 +56,10 @@ python3 -m tabula [db_path] [options]
 
   db_path              Path to SQLite DB file, URI, or ':memory:' (default: :memory:)
   -r, --read-only      Open in strict read-only mode (PRAGMA query_only = ON)
-  --ascii              Use ASCII box borders instead of Unicode
+  -t, --theme NAME     Select color theme (overrides saved config)
+  --list-themes        List all 13 built-in color themes and exit
+  --config PATH        Custom JSON config path (default: ~/.config/tabula/config.json)
+  --ascii              Use ASCII box borders instead of btop rounded Unicode borders
   --monochrome         Force monochrome curses attributes
   --page-size N        Rows per page in Data Grid (default: 50)
   --timeout SEC        SQLite busy/lock timeout in seconds (default: 5.0)
@@ -71,6 +76,7 @@ python3 -m tabula [db_path] [options]
 | `1` / `2` / `3` / `4` | Focus Schema / SQL / Grid / Inspector |
 | `Tab` / `Shift-Tab` | Cycle panels |
 | `z` | Toggle zoom on active panel |
+| `T` | Open Theme Picker (13 themes, live preview, saved to config) |
 | `r` | Refresh schema & active table |
 | `I` | Run `PRAGMA integrity_check` |
 | `c` | Open Commit Preview modal |
@@ -86,16 +92,23 @@ python3 -m tabula [db_path] [options]
 - `Space` / `h` / `l`: Collapse/expand category
 - `i`: Toggle internal `sqlite_*` tables
 
-### SQL Editor `[2]`
+### SQL Editor `[2]` (Notepad++ Features)
 - `e` / `i`: Enter `INSERT` editing mode (`Esc` returns to `NORMAL`)
-- `F5` / `Ctrl+R`: Execute SQL statement
-- `t` / `w` (or `Ctrl+N` / `Ctrl+W` in edit mode): New tab / Close tab
-- `[` / `]`: Switch SQL tabs
-- `p` / `n`: Browse session query history (`NORMAL` mode)
+- `Ctrl+Enter` / `F5` / `Ctrl+J` / `Ctrl+R`: Execute selected SQL or full buffer
+- `Ctrl+L`: Resolve / autocomplete fields of the current table (`Enter` insert, `Ctrl+A` insert all columns)
+- `Shift+Arrows` / `Ctrl+Space` / `Ctrl+A`: Select text / toggle selection anchor / Select All
+- `Ctrl+C` / `Ctrl+X` / `Ctrl+V`: Copy / Cut / Paste
+- `Ctrl+Z` / `Ctrl+Y`: Editor Undo / Redo
+- `Ctrl+D` / `Ctrl+K` / `Alt+Up`/`Down` / `Ctrl+/`: Duplicate line / Delete line / Move line / Toggle `-- ` comment
+- `Ctrl+F` / `F3` / `Ctrl+H` / `Ctrl+G`: Find / Find Next / Find & Replace All / Go to Line
+- `Ctrl+S` / `Ctrl+O`: Save / Open `.sql` file
+- `t` / `w` (or `Ctrl+N` / `Ctrl+W` in edit mode): New tab / Close tab; `[` / `]` switch tabs; `p` / `n` query history
 
 ### Data Grid `[3]`
-- `h`/`j`/`k`/`l` or Arrows: Move cell cursor
-- `e` / `Enter`: Edit selected cell (`Ctrl+N` toggles `NULL`)
+- `h`/`j`/`k`/`l` or Arrows: Navigate records & cells (entire current record highlighted with `▸`)
+- `0` / `$` and `g` / `G`: Jump to first/last column and first/last row
+- `v` / `Space`: Open full Record Viewer for the current row
+- `e` / `Enter`: Edit selected cell (`Ctrl+N` toggles `NULL`) or view record on read-only query results
 - `a`: Stage a new `INSERT` row
 - `d`: Mark / unmark selected row for `DELETE` (or remove staged insert)
 - `s`: Cycle sort (`ASC` -> `DESC` -> `OFF`) on active column

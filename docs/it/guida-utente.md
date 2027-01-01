@@ -58,7 +58,10 @@ python3 -m tabula [db_path] [opzioni]
 |---|---|---|---|
 | `db_path` | — | `:memory:` | Percorso al file SQLite, URI SQLite (`file:...`), oppure `:memory:`. |
 | `--read-only` | `-r` | `False` | Apre il file in sola lettura (`?mode=ro`) e attiva `PRAGMA query_only = ON`. Blocca ogni scrittura e DDL. |
-| `--ascii` | — | `False` | Usa bordi ASCII (`+`, `-`, `|`) al posto dei caratteri Unicode. Consigliato su terminali SSH essenziali. |
+| `--theme NAME` | `-t` | `btop_dark` | Seleziona uno dei 13 temi integrati (sovrascrive il file di configurazione). |
+| `--list-themes` | — | — | Stampa l'elenco di tutti i 13 temi disponibili ed esce. |
+| `--config PATH` | — | `~/.config/tabula/config.json` | Percorso personalizzato per il file JSON delle preferenze utente. |
+| `--ascii` | — | `False` | Usa bordi ASCII (`+`, `-`, `|`) al posto dei bordi curvi stile `btop` (`╭ ╮ ╰ ╯`). |
 | `--monochrome` | — | `False` | Disabilita i colori `curses` usando solo attributi monocromatici (grassetto, invertito, sottolineato). |
 | `--page-size N` | — | `50` | Numero di righe caricate per ogni pagina nella Data Grid. |
 | `--timeout SEC` | — | `5.0` | Timeout di attesa su lock SQLite in secondi (`PRAGMA busy_timeout`). |
@@ -127,31 +130,44 @@ Mostra tutti gli oggetti letti da `sqlite_master` divisi in quattro categorie ri
 - **`i`**: mostra/nasconde gli oggetti interni `sqlite_*`.
 - **`r`**: ricarica schema e dati dal database.
 
-### `[2]` Editor SQL Multi-Tab
+### `[2]` Editor SQL Multi-Tab (Funzionalità stile Notepad++)
 
-Permette di scrivere ed eseguire query SQL su più schede indipendenti.
+Un vero editor multi-scheda per scrivere, formattare ed eseguire query SQLite con la produttività di un editor desktop come Notepad++:
 
-- **Due modalità operative (stile Vim)**:
-  - **NORMAL** (predefinita): passa tra i tab (`[` / `]`), crea un nuovo tab (`t`), chiudi il tab attivo (`w`), sfoglia la cronologia delle query di sessione (`p` / `n`), oppure premi **`e`**, **`i`** o **`Enter`** per iniziare a scrivere.
-  - **INSERT**: modifica multi-riga con indentazione `Tab` (2 spazi), `Backspace`, `Canc`, `Home`/`End` ed evidenziazione leggera di parole chiave SQL, stringhe e commenti `--`. Premi **`Esc`** per tornare in modalità NORMAL.
-- **Esecuzione**: premi **`F5`** oppure **`Ctrl+R`** in qualsiasi modalità.
-  - Query di lettura (`SELECT`, `WITH`, `PRAGMA`) popolano `[3] Grid` e mostrano il tempo di esecuzione in millisecondi.
-  - Query DDL (`CREATE`, `ALTER`, `DROP`, `VACUUM`) aggiornano automaticamente `[1] Schema`.
-  - In modalità `--read-only` le istruzioni di scrittura e DDL vengono bloccate preventivamente.
+- **Due modalità operative**:
+  - **NORMAL** (predefinita): gestisce i tab (`t`/`w`, `[`/`]`), cronologia query (`p`/`n`), ricerca (`Ctrl+F`/`Ctrl+H`) o entra in modifica con **`e`** / **`i`** / **`Enter`**.
+  - **INSERT**: scrittura fluida con evidenziazione di keyword SQL, stringhe, numeri e commenti `--`, **auto-indentazione** su `Enter`, **bracket matching** automatico su `(` e `)`, modalità `INS`/`OVR` (`Insert`), barra di stato con `Ln X, Col Y` e indicatore `*` di modifica. Premi **`Esc`** per tornare in NORMAL.
+- **Autocompletamento campi con `Ctrl+L`**:
+  - Risolve automaticamente le colonne della tabella attiva (o della tabella/alias indicato in `FROM` / `JOIN` / `UPDATE` / `INTO`, ad es. `SELECT p.pr` + `Ctrl+L`!).
+  - Se il prefisso ha un solo match univoco, lo completa istantaneamente; altrimenti apre un popup interattivo con nome campo, tipo e badge `PK`/`NN`: `Enter` inserisce il campo selezionato, **`Ctrl+A`** inserisce **tutti i campi separati da virgola**, `Esc` chiude.
+- **Esecuzione con `Ctrl+Enter`** (e alias `F5` / `Ctrl+J` / `Ctrl+R`):
+  - Se è presente una selezione di testo, esegue **solo la selezione**; altrimenti esegue l'intero buffer.
+  - Le query di lettura (`SELECT`, `WITH`, `PRAGMA`) popolano `[3] Grid` (completamente navigabile) e mostrano il tempo in ms; le query DDL (`CREATE`, `ALTER`, `DROP`) aggiornano automaticamente `[1] Schema`.
+- **Scorciatoie stile Notepad++**:
+  - **Selezione**: `Shift+Frecce`, `Shift+Home`/`End`, `Ctrl+Spazio` (ancora manuale), `Ctrl+A` (Seleziona tutto).
+  - **Appunti**: `Ctrl+C` (Copia), `Ctrl+X` (Taglia), `Ctrl+V` (Incolla).
+  - **Undo / Redo editor**: `Ctrl+Z` / `Ctrl+Y`.
+  - **Righe e blocchi**: `Ctrl+D` (Duplica riga o selezione), `Ctrl+K` (Elimina riga), `Alt+Su`/`Giù` (Sposta riga su/giù), `Ctrl+/` (Commenta/decommenta `-- `), `Tab`/`Shift-Tab` (Indenta/deindenta anche su selezioni multi-riga), `Ctrl+Sinistra`/`Destra` (Salto per parola).
+  - **Cerca, Sostituisci e File**: `Ctrl+F` (Trova con evidenziazione di tutti i match), `F3` (Trova successivo), `Ctrl+H` / `F4` (Trova e Sostituisci tutto), `Ctrl+G` (Vai alla riga), `Ctrl+S` (Salva su `.sql`), `Ctrl+O` (Apri `.sql`).
 
-### `[3]` Data Grid (Griglia Dati e Staging)
+### `[3]` Data Grid (Griglia Dati, Risultati Query e Staging)
 
-Visualizza i dati paginati e consente modifiche sicure in memoria.
+Visualizza sia le tabelle sia i **risultati di qualunque query eseguita in `[2] SQL`** in una griglia completamente navigabile con **evidenziazione dell'intero record corrente**:
 
-- **Movimento**: `h`/`j`/`k`/`l` o frecce direzionali; `g`/`Home` (prima riga), `G`/`End` (ultima riga).
-- **Paginazione**: `n` / `PgDn` (pagina successiva), `p` / `PgUp` (pagina precedente).
-- **Ordinamento**: premi **`s`** sulla colonna selezionata per ciclare `ASC (▲)` -> `DESC (▼)` -> `OFF`.
-- **Filtro `WHERE`**: premi **`/`** per inserire un'espressione `WHERE` SQLite (es. `priority = 1 AND done = 0`); premi **`\`** per rimuovere il filtro.
-- **Modifiche in Staging**:
-  - **`e`** o **`Enter`**: apre la finestra di modifica cella. All'interno del dialog, **`Ctrl+N`** imposta o rimuove il valore SQL `NULL`.
-  - **`a`**: aggiunge una nuova riga `INSERT` in staging (`[+]`) in fondo alla griglia; usa poi `e` sulle varie celle per compilarla.
-  - **`d`**: marca o smarca una riga esistente per `DELETE` (`[-]`), oppure rimuove una nuova riga `[+]` non ancora salvata.
-  - **`u` / `U`**: annulla (`Undo`) o ripristina (`Redo`) le modifiche in staging.
+- **Evidenziazione del record corrente**: tutta la riga attiva viene evidenziata con una barra continua e il puntatore `▸` nel margine, mentre la cella attiva riceve un ulteriore contrasto; il badge in alto mostra sempre `Row X/Y`.
+- **Navigazione**: `h`/`j`/`k`/`l` o frecce; `0`/`$` (prima/ultima colonna), `g`/`Home` e `G`/`End` (prima/ultima riga), `n`/`p` o `PgDn`/`PgUp` (pagine).
+- **Record Viewer (`v` o `Spazio`)**: apre una vista verticale completa `colonna : valore` del record corrente (comodissima su risultati query con molte colonne).
+- **Ordinamento e Filtro `WHERE`**: **`s`** cicla `ASC (▲)` -> `DESC (▼)` -> `OFF`; **`/`** imposta un filtro `WHERE`; **`\`** lo rimuove.
+- **Modifiche in Staging**: **`e`**/`Enter` modifica la cella (`Ctrl+N` = `NULL`), **`a`** aggiunge riga `[+]`, **`d`** marca/smarca `[-]`, **`u`/`U`** Undo/Redo.
+
+### Personalizzazione Grafica: 13 Temi + Salvataggio Automatico (`T`)
+
+Premi **`T`** (maiuscola) da qualunque pannello in modalità normale per aprire il **Selettore Temi con anteprima dal vivo**:
+
+- **13 temi integrati**: `btop_dark`, `dracula`, `nord`, `gruvbox`, `monokai`, `tokyo_night`, `catppuccin`, `solarized_dark`, `one_dark`, `matrix`, `cyberpunk`, `amber_crt`, `crimson_ember`.
+- Muovendoti con `Su`/`Giù` (`j`/`k`), l'intera interfaccia dietro al modal cambia colori **in tempo reale**.
+- Premendo **`Enter`**, la scelta viene applicata e **salvata automaticamente** in `~/.config/tabula/config.json` (o nel percorso indicato da `--config` / `$XDG_CONFIG_HOME/tabula/config.json`).
+- Premendo **`Esc`**, viene ripristinato il tema precedente senza salvare.
 
 ### `[4]` Inspector Struttura e DDL
 
@@ -339,6 +355,7 @@ erDiagram
 - `1`, `2`, `3`, `4` — Focus su Schema / SQL / Grid / Inspector
 - `Tab` / `Shift-Tab` — Cicla i pannelli
 - `z` — Attiva/disattiva Zoom sul pannello attivo
+- `T` — Apre il selettore Temi (13 temi, anteprima live, salvataggio in `config.json`)
 - `r` — Aggiorna schema e tabella attiva
 - `I` — Esegue `PRAGMA integrity_check`
 - `c` — Apre l'anteprima SQL di Commit
@@ -350,8 +367,8 @@ erDiagram
 
 ### Comandi per Pannello
 - **Schema `[1]`**: `j`/`k` sposta · `Enter` apri oggetto · `Spazio`/`h`/`l` chiudi/espandi · `i` oggetti interni `sqlite_*`
-- **SQL `[2]`**: `e`/`i` entra in modifica · `Esc` torna in normale · `F5`/`Ctrl+R` esegui · `t`/`w` (`Ctrl+N`/`Ctrl+W` in modifica) nuovo/chiudi tab · `[`/`]` cambia tab · `p`/`n` cronologia query
-- **Grid `[3]`**: `h`/`j`/`k`/`l` sposta cella · `e`/`Enter` modifica cella (`Ctrl+N` = `NULL`) · `a` nuova riga · `d` elimina/ripristina riga · `s` ordina colonna · `/` filtro `WHERE` · `\` azzera filtro · `n`/`p` pagina succ./prec.
+- **SQL `[2]`**: `e`/`i` entra in modifica · `Esc` normale · `Ctrl+Enter`/`F5` esegui · `Ctrl+L` campi tabella · `Ctrl+C`/`X`/`V` appunti · `Ctrl+Z`/`Y` undo/redo · `Ctrl+D` duplica riga · `Ctrl+K` elimina riga · `Alt+Su`/`Giù` sposta riga · `Ctrl+/` commento · `Ctrl+F`/`F3`/`Ctrl+H`/`Ctrl+G` cerca/sostituisci/vai a riga · `Ctrl+S`/`O` salva/apri `.sql` · `t`/`w` (`Ctrl+N`/`W`) tab · `[`/`]` cambia tab · `p`/`n` cronologia
+- **Grid `[3]`**: `h`/`j`/`k`/`l` naviga (record evidenziato con `▸`) · `0`/`$` prima/ultima colonna · `v`/`Spazio` Record Viewer · `e`/`Enter` modifica cella (`Ctrl+N` = `NULL`) · `a` nuova riga · `d` elimina/ripristina · `s` ordina · `/` filtro `WHERE` · `\` azzera filtro · `n`/`p` pagina succ./prec.
 - **Inspector `[4]`**: `h`/`l` o `[`/`]` cambia sotto-scheda · `j`/`k` scorri
 
 ---

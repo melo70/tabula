@@ -41,8 +41,8 @@ class TopStatusBarWidget(Widget):
         tables_count = len(self._state.schema_tree.tables)
         views_count = len(self._state.schema_tree.views)
         right_text = (
-            f"SQLite {metrics.sqlite_version} | {metrics.journal_mode} | "
-            f"{metrics.size_human} | T:{tables_count} V:{views_count} "
+            f"Theme:{renderer.theme.display_name} │ SQLite {metrics.sqlite_version} │ "
+            f"{metrics.journal_mode} │ {metrics.size_human} │ T:{tables_count} V:{views_count} "
         )
 
         x = rect.x

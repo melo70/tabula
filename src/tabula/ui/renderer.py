@@ -1,8 +1,9 @@
-"""Bounds-checked curses rendering layer with box drawing and safe clipping."""
+"""Bounds-checked curses rendering layer with btop rounded boxes and closed junctions."""
 
 from __future__ import annotations
 
 import curses
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -42,7 +43,7 @@ class Rect:
 
 @dataclass(frozen=True)
 class BoxChars:
-    """Characters used for panel borders and dividers."""
+    """Characters used for panel borders, rounded corners, and closed junctions."""
 
     tl: str
     tr: str
@@ -56,13 +57,15 @@ class BoxChars:
     t_left: str
     cross: str
     ellipsis: str
+    pointer: str
 
 
+# btop-inspired rounded corners with seamless box-drawing junctions
 UNICODE_BOX = BoxChars(
-    tl="┌",
-    tr="┐",
-    bl="└",
-    br="┘",
+    tl="╭",
+    tr="╮",
+    bl="╰",
+    br="╯",
     h="─",
     v="│",
     t_down="┬",
@@ -71,6 +74,7 @@ UNICODE_BOX = BoxChars(
     t_left="┤",
     cross="┼",
     ellipsis="…",
+    pointer="▸",
 )
 
 ASCII_BOX = BoxChars(
@@ -86,6 +90,7 @@ ASCII_BOX = BoxChars(
     t_left="+",
     cross="+",
     ellipsis="~",
+    pointer=">",
 )
 
 
@@ -297,6 +302,41 @@ class SafeRenderer:
         ch = char if char is not None else self._box.h
         self.put_str(y, x, ch * length, role=role, max_width=length)
 
+    def draw_closed_h_divider(
+        self,
+        y: int,
+        panel_x: int,
+        panel_width: int,
+        *,
+        role: ColorRole = ColorRole.BORDER,
+        cross_xs: Iterable[int] = (),
+        up_xs: Iterable[int] = (),
+        down_xs: Iterable[int] = (),
+    ) -> None:
+        """Draw a horizontal divider closed into the left/right panel borders (├────┼────┤)."""
+        if panel_width < 2:
+            return
+        b = self._box
+        cross_set = set(cross_xs)
+        up_set = set(up_xs)
+        down_set = set(down_xs)
+        chars = [b.h] * panel_width
+        chars[0] = b.t_right
+        chars[-1] = b.t_left
+        for cx in cross_set:
+            idx = cx - panel_x
+            if 0 < idx < panel_width - 1:
+                chars[idx] = b.cross
+        for ux in up_set:
+            idx = ux - panel_x
+            if 0 < idx < panel_width - 1:
+                chars[idx] = b.t_up
+        for dx in down_set:
+            idx = dx - panel_x
+            if 0 < idx < panel_width - 1:
+                chars[idx] = b.t_down
+        self.put_str(y, panel_x, "".join(chars), role=role, max_width=panel_width)
+
     def draw_box(
         self,
         rect: Rect,
@@ -304,7 +344,7 @@ class SafeRenderer:
         role: ColorRole = ColorRole.BORDER,
         fill_interior: bool = False,
     ) -> None:
-        """Draw a single-line box within ``rect``."""
+        """Draw a single-line rounded box within ``rect``."""
         if rect.height < 2 or rect.width < 2:
             return
         b = self._box
@@ -335,7 +375,7 @@ class SafeRenderer:
         border_role: ColorRole | None = None,
         fill_interior: bool = False,
     ) -> Rect:
-        """Draw a btop-inspired panel box with title and optional right badge; returns inner Rect."""
+        """Draw a btop-inspired rounded panel box with title and right badge; returns inner Rect."""
         frame_role = border_role or (ColorRole.BORDER_ACTIVE if focused else ColorRole.BORDER)
         title_role = ColorRole.TITLE_ACTIVE if focused else ColorRole.TITLE
         self.draw_box(rect, role=frame_role, fill_interior=fill_interior)

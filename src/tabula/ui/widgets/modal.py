@@ -1,10 +1,10 @@
-"""Modal overlay dialogs: Commit SQL Preview, Confirm, Input, Export, and Info/Error."""
+"""Modal overlay dialogs: Commit Preview, Confirm, Input, Replace, Theme Picker, Export, and Info."""
 
 from __future__ import annotations
 
 import curses
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from tabula.core.transactions import CommitPreview
@@ -14,8 +14,8 @@ from tabula.patterns.strategy import (
     ParameterizedSqlDmlStrategy,
 )
 from tabula.ui.layout import LayoutRects
-from tabula.ui.renderer import Rect, SafeRenderer
-from tabula.ui.theme import ColorRole
+from tabula.ui.renderer import SafeRenderer
+from tabula.ui.theme import ColorRole, ThemePalette
 
 
 @dataclass(frozen=True)
@@ -26,6 +26,7 @@ class ModalResult:
     value: str | None = None
     is_null: bool = False
     selected_option: str | None = None
+    secondary_value: str | None = None
 
 
 class Modal(ABC):
@@ -66,7 +67,7 @@ class CommitPreviewModal(Modal):
         p = self._preview
         lines: list[tuple[str, ColorRole]] = [
             (
-                f"Impact: {p.total_rows} row(s)  |  "
+                f"Impact: {p.total_rows} row(s)  │  "
                 f"INSERT: {p.inserts}  UPDATE: {p.updates}  DELETE: {p.deletes}",
                 ColorRole.HEADER,
             )
@@ -144,7 +145,12 @@ class CommitPreviewModal(Modal):
                 max_width=inner.width,
             )
 
-        renderer.put_hline(inner.bottom - 2, inner.x, inner.width, role=ColorRole.BORDER)
+        renderer.draw_closed_h_divider(
+            inner.bottom - 2,
+            rect.x,
+            rect.width,
+            role=ColorRole.MODAL_BORDER,
+        )
         footer = "[Enter/y] Commit   [p] Toggle SQL Style   [j/k] Scroll   [Esc/n] Cancel"
         renderer.put_str(
             inner.bottom - 1,
@@ -334,6 +340,237 @@ class InputModal(Modal):
         )
 
 
+class ReplaceModal(Modal):
+    """Notepad++-style Find & Replace All dialog with two editable fields."""
+
+    def __init__(self, initial_find: str = "") -> None:
+        self._find = initial_find
+        self._replace = ""
+        self._focus_field = 0  # 0 = find, 1 = replace
+        self._cursors = [len(initial_find), 0]
+
+    @property
+    def title(self) -> str:
+        return "Find & Replace (SQL Editor)"
+
+    def _active_buf(self) -> str:
+        return self._find if self._focus_field == 0 else self._replace
+
+    def _set_active_buf(self, value: str) -> None:
+        if self._focus_field == 0:
+            self._find = value
+        else:
+            self._replace = value
+
+    def handle_key(self, key: int) -> ModalResult | None:
+        if key == 27:
+            return ModalResult(confirmed=False)
+        if key in (10, 13, curses.KEY_ENTER):
+            return ModalResult(
+                confirmed=True,
+                value=self._find,
+                secondary_value=self._replace,
+            )
+        if key in (9, curses.KEY_DOWN, curses.KEY_UP, curses.KEY_BTAB):
+            self._focus_field = 1 - self._focus_field
+            return None
+
+        buf = self._active_buf()
+        cur = self._cursors[self._focus_field]
+
+        if key == curses.KEY_LEFT:
+            self._cursors[self._focus_field] = max(0, cur - 1)
+            return None
+        if key == curses.KEY_RIGHT:
+            self._cursors[self._focus_field] = min(len(buf), cur + 1)
+            return None
+        if key == curses.KEY_HOME:
+            self._cursors[self._focus_field] = 0
+            return None
+        if key == curses.KEY_END:
+            self._cursors[self._focus_field] = len(buf)
+            return None
+        if key in (curses.KEY_BACKSPACE, 127, 8):
+            if cur > 0:
+                self._set_active_buf(buf[: cur - 1] + buf[cur:])
+                self._cursors[self._focus_field] = cur - 1
+            return None
+        if key == curses.KEY_DC:
+            if cur < len(buf):
+                self._set_active_buf(buf[:cur] + buf[cur + 1 :])
+            return None
+        if 32 <= key <= 126:
+            ch = chr(key)
+            self._set_active_buf(buf[:cur] + ch + buf[cur:])
+            self._cursors[self._focus_field] = cur + 1
+            return None
+        return None
+
+    def render(self, renderer: SafeRenderer, layout: LayoutRects) -> None:
+        rect = layout.centered_modal(preferred_height=10, preferred_width=min(74, layout.width - 6))
+        inner = renderer.draw_titled_box(
+            rect,
+            self.title,
+            focused=True,
+            border_role=ColorRole.MODAL_BORDER,
+            fill_interior=True,
+        )
+        if inner.height < 6:
+            return
+
+        fields = [
+            (0, "Find text:", self._find, inner.y, inner.y + 1),
+            (1, "Replace with:", self._replace, inner.y + 3, inner.y + 4),
+        ]
+        for idx, label, text, ly, fy in fields:
+            active = idx == self._focus_field
+            renderer.put_str(
+                ly,
+                inner.x,
+                label,
+                role=ColorRole.TITLE_ACTIVE if active else ColorRole.HEADER,
+                max_width=inner.width,
+            )
+            cur = self._cursors[idx]
+            start = max(0, cur - inner.width + 2)
+            vis = text[start : start + inner.width]
+            renderer.put_str(
+                fy,
+                inner.x,
+                vis,
+                role=ColorRole.POPUP_BG if active else ColorRole.DEFAULT,
+                max_width=inner.width,
+                pad_width=inner.width,
+            )
+            if active:
+                cx = cur - start
+                if 0 <= cx < inner.width:
+                    ch = text[cur] if cur < len(text) else " "
+                    renderer.put_str(fy, inner.x + cx, ch, role=ColorRole.SELECTED, max_width=1)
+
+        renderer.put_str(
+            inner.bottom - 1,
+            inner.x,
+            renderer.clip("[Enter] Replace All   [Tab] Switch Field   [Esc] Cancel", inner.width),
+            role=ColorRole.MUTED,
+            max_width=inner.width,
+        )
+
+
+class ThemePickerModal(Modal):
+    """Interactive live-preview Theme Selector modal persisted to config.json."""
+
+    def __init__(
+        self,
+        palettes: Sequence[ThemePalette],
+        current_key: str,
+        *,
+        on_preview: Callable[[str], None] | None = None,
+    ) -> None:
+        self._palettes = list(palettes)
+        self._original_key = current_key
+        self._on_preview = on_preview
+        self._idx = 0
+        for i, pal in enumerate(self._palettes):
+            if pal.key == current_key:
+                self._idx = i
+                break
+        self._scroll = 0
+
+    @property
+    def title(self) -> str:
+        return f"Select Theme ({len(self._palettes)} themes — Live Preview)"
+
+    def _emit_preview(self) -> None:
+        if self._on_preview is not None and self._palettes:
+            self._on_preview(self._palettes[self._idx].key)
+
+    def handle_key(self, key: int) -> ModalResult | None:
+        if key in (27, ord("q")):
+            if self._on_preview is not None:
+                self._on_preview(self._original_key)
+            return ModalResult(confirmed=False, selected_option=self._original_key)
+        if key in (10, 13, curses.KEY_ENTER):
+            chosen = self._palettes[self._idx].key if self._palettes else self._original_key
+            return ModalResult(confirmed=True, selected_option=chosen)
+        if key in (curses.KEY_DOWN, ord("j"), 9):
+            if self._palettes:
+                self._idx = (self._idx + 1) % len(self._palettes)
+                self._emit_preview()
+            return None
+        if key in (curses.KEY_UP, ord("k"), curses.KEY_BTAB):
+            if self._palettes:
+                self._idx = (self._idx - 1) % len(self._palettes)
+                self._emit_preview()
+            return None
+        if key == curses.KEY_HOME:
+            self._idx = 0
+            self._emit_preview()
+            return None
+        if key == curses.KEY_END and self._palettes:
+            self._idx = len(self._palettes) - 1
+            self._emit_preview()
+            return None
+        return None
+
+    def render(self, renderer: SafeRenderer, layout: LayoutRects) -> None:
+        pref_h = min(len(self._palettes) + 5, max(10, layout.height - 4))
+        pref_w = min(78, max(50, layout.width - 8))
+        rect = layout.centered_modal(preferred_height=pref_h, preferred_width=pref_w)
+        inner = renderer.draw_titled_box(
+            rect,
+            self.title,
+            focused=True,
+            border_role=ColorRole.MODAL_BORDER,
+            fill_interior=True,
+        )
+        if inner.height < 3:
+            return
+
+        body_h = inner.height - 2
+        if self._idx < self._scroll:
+            self._scroll = self._idx
+        elif self._idx >= self._scroll + body_h:
+            self._scroll = self._idx - body_h + 1
+
+        for offset in range(body_h):
+            i = self._scroll + offset
+            if i >= len(self._palettes):
+                break
+            pal = self._palettes[i]
+            is_sel = i == self._idx
+            active_tag = "*" if pal.key == self._original_key else " "
+            ptr = renderer.box.pointer if is_sel else " "
+            name_col = f"{ptr}{active_tag} {pal.name:<18}"
+            line = f"{name_col} │ {pal.description}"
+            renderer.put_str(
+                inner.y + offset,
+                inner.x,
+                renderer.clip(line, inner.width),
+                role=ColorRole.SELECTED if is_sel else ColorRole.DEFAULT,
+                max_width=inner.width,
+                pad_width=inner.width,
+                bold=is_sel,
+            )
+
+        renderer.draw_closed_h_divider(
+            inner.bottom - 2,
+            rect.x,
+            rect.width,
+            role=ColorRole.MODAL_BORDER,
+        )
+        renderer.put_str(
+            inner.bottom - 1,
+            inner.x,
+            renderer.clip(
+                "[Enter] Save & Apply   [j/k/Arrows] Live Preview   [Esc] Revert",
+                inner.width,
+            ),
+            role=ColorRole.HEADER,
+            max_width=inner.width,
+        )
+
+
 class ExportModal(Modal):
     """Modal selecting export strategy (CSV/TSV/JSON/SQL) and output path."""
 
@@ -444,7 +681,7 @@ class ExportModal(Modal):
 
 
 class TextModal(Modal):
-    """Scrollable read-only modal for SQL errors, help, and integrity reports."""
+    """Scrollable read-only modal for SQL errors, record viewer, help, and integrity reports."""
 
     def __init__(
         self,
@@ -477,7 +714,7 @@ class TextModal(Modal):
 
     def render(self, renderer: SafeRenderer, layout: LayoutRects) -> None:
         pref_h = min(max(9, len(self._lines) + 5), max(9, layout.height - 4))
-        pref_w = min(84, max(48, layout.width - 6))
+        pref_w = min(86, max(48, layout.width - 6))
         rect = layout.centered_modal(preferred_height=pref_h, preferred_width=pref_w)
         inner = renderer.draw_titled_box(
             rect,

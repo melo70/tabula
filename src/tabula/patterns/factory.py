@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from tabula.core.state import PanelId, StateStore
 from tabula.core.transactions import CommitPreview
+from tabula.ui.theme import ThemePalette
 from tabula.ui.widgets.base import Panel
 from tabula.ui.widgets.data_grid import DataGridWidget
 from tabula.ui.widgets.inspector import InspectorWidget
@@ -15,7 +16,9 @@ from tabula.ui.widgets.modal import (
     ExportModal,
     InputModal,
     Modal,
+    ReplaceModal,
     TextModal,
+    ThemePickerModal,
 )
 from tabula.ui.widgets.schema_tree import SchemaTreeWidget
 from tabula.ui.widgets.sql_editor import SqlEditorWidget
@@ -79,8 +82,52 @@ class ModalFactory:
         )
 
     @staticmethod
+    def create_find_dialog(current_query: str) -> InputModal:
+        return InputModal(
+            title="Find in SQL Editor",
+            prompt="Search text (case-insensitive; F3 finds next):",
+            initial_value=current_query,
+            allow_null=False,
+        )
+
+    @staticmethod
+    def create_replace_dialog(current_query: str) -> ReplaceModal:
+        return ReplaceModal(initial_find=current_query)
+
+    @staticmethod
+    def create_goto_line_dialog(total_lines: int) -> InputModal:
+        return InputModal(
+            title="Go to Line",
+            prompt=f"Line number (1..{max(1, total_lines)}):",
+            initial_value="",
+            allow_null=False,
+        )
+
+    @staticmethod
+    def create_file_path_dialog(title: str, prompt: str, initial_path: str = "") -> InputModal:
+        return InputModal(
+            title=title,
+            prompt=prompt,
+            initial_value=initial_path,
+            allow_null=False,
+        )
+
+    @staticmethod
+    def create_theme_picker(
+        palettes: Sequence[ThemePalette],
+        current_key: str,
+        *,
+        on_preview: Callable[[str], None] | None = None,
+    ) -> ThemePickerModal:
+        return ThemePickerModal(palettes, current_key, on_preview=on_preview)
+
+    @staticmethod
     def create_export_dialog(formats: Sequence[str], default_stem: str) -> ExportModal:
         return ExportModal(formats=formats, default_stem=default_stem)
+
+    @staticmethod
+    def create_record_detail(title: str, lines: Sequence[str]) -> Modal:
+        return TextModal(title=title, lines=lines, is_error=False)
 
     @staticmethod
     def create_error(title: str, message: str) -> Modal:
@@ -95,14 +142,15 @@ class ModalFactory:
         lines = [
             "TABULA — SQLite Terminal Client (zero-dependency curses)",
             "",
-            "Global Navigation:",
+            "Global Navigation & Themes:",
             "  1 / 2 / 3 / 4    Focus Schema / SQL / Grid / Inspector",
             "  Tab / Shift-Tab  Cycle panels",
             "  z                Toggle zoom on active panel",
+            "  T                Open Theme Picker (13 themes, live preview, saved to config)",
             "  r                Refresh schema & active table",
             "  I                Run PRAGMA integrity_check",
             "  ?                Show this help",
-            "  q                Quit (prompts if staged changes exist)",
+            "  q / Ctrl+Q       Quit (prompts if staged changes exist)",
             "",
             "Schema Tree [1]:",
             "  j/k, Up/Down     Move selection",
@@ -110,24 +158,35 @@ class ModalFactory:
             "  Space / h / l    Fold / unfold categories",
             "  i                Toggle internal sqlite_* objects",
             "",
-            "SQL Editor [2]:",
-            "  e / i            Enter INSERT edit mode (Esc returns to NORMAL)",
-            "  F5 / Ctrl+R      Execute SQL statement (auto-refreshes schema on DDL)",
-            "  t / w            New SQL tab / Close tab",
-            "  [ / ]            Previous / Next SQL tab",
-            "  p / n            Navigate query history (NORMAL mode)",
+            "SQL Editor [2] (Notepad++ Features):",
+            "  e / i            Enter INSERT mode (Esc returns to NORMAL)",
+            "  Ctrl+Enter / F5  Execute selection or current SQL buffer (Ctrl+J / Ctrl+R alias)",
+            "  Ctrl+L           Resolve / autocomplete fields of current table (Ctrl+A = all cols)",
+            "  Shift+Arrows     Select text (or Ctrl+Space toggle anchor, Ctrl+A Select All)",
+            "  Ctrl+C / X / V   Copy / Cut / Paste",
+            "  Ctrl+Z / Ctrl+Y  Editor Undo / Redo",
+            "  Ctrl+D / Ctrl+K  Duplicate line (or selection) / Delete current line",
+            "  Alt+Up / Down    Move current line up / down",
+            "  Ctrl+/           Toggle SQL comment (-- ) on line(s)",
+            "  Tab / Shift-Tab  Indent / Unindent (single or multi-line selection)",
+            "  Ctrl+Left/Right  Word navigation; Insert toggles INS/OVR",
+            "  Ctrl+F / F3      Find text / Find next match",
+            "  Ctrl+H / F4      Find & Replace All",
+            "  Ctrl+G           Go to line number",
+            "  Ctrl+S / Ctrl+O  Save / Open .sql file",
+            "  t / w  (^N/^W)   New SQL tab / Close tab; [ / ] switch tabs; p / n history",
             "",
             "Data Grid [3] & Safe Staging:",
-            "  h/j/k/l, Arrows  Move cell cursor",
-            "  e / Enter        Edit selected cell (staged in memory)",
-            "  a                Stage a new INSERT row",
-            "  d                Mark / unmark selected row for DELETE",
+            "  h/j/k/l, Arrows  Navigate records & cells (current record fully highlighted)",
+            "  0 / $            Jump to first / last column; g / G first / last row",
+            "  v / Space        Open full Record Viewer for current row",
+            "  e / Enter        Edit selected cell (staged in memory; Ctrl+N = NULL)",
+            "  a / d            Stage new INSERT row / Mark or unmark DELETE",
             "  s                Cycle sort (ASC / DESC / OFF) on current column",
             "  /  and  \\        Set WHERE filter / Clear filter",
             "  n / p            Next / Previous page",
             "  u / U            Undo / Redo staged edit",
-            "  c                Open Commit Preview modal (BEGIN IMMEDIATE ... COMMIT)",
-            "  R                Rollback all staged changes",
+            "  c / R            Commit Preview modal / Rollback staged changes",
             "  x                Export visible grid (CSV / TSV / JSON / SQL)",
             "",
             "Inspector [4]:",

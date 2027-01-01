@@ -466,12 +466,13 @@ Writing TUI apps with raw `curses` is notorious for raising unhandled `curses.er
 3. Embedding `\n`, `\r`, or control characters inside cell strings (which shifts subsequent output onto unintended rows).
 4. Calling `curses.start_color()` / `curses.curs_set(0)` on monochrome or dumb terminals (`TERM=dumb`).
 
-### How `SafeRenderer` Solves All Four (`src/tabula/ui/renderer.py`)
+### How `SafeRenderer` and `LayoutEngine` Achieve `btop` Closed-Junction Aesthetics (`renderer.py`, `layout.py`)
 
-1. `sanitize_single_line()` strips `\r`, `\n`, non-printable control characters, and expands tabs.
-2. `put_str()` clips negative `x` offsets, clamps `max_width` to `self._width - x`, and **explicitly subtracts 1 column on `y == self._height - 1`** to avoid the bottom-right corner trap.
-3. Every low-level `self._window.addstr(...)` is wrapped in `try / except curses.error: pass`.
-4. `Theme.init_curses()` (`src/tabula/ui/theme.py`) checks `curses.has_colors()` and gracefully falls back to `_build_monochrome_attrs()` (`A_BOLD`, `A_REVERSE`, `A_DIM`, `A_UNDERLINE`) whenever color initialization fails or `--monochrome` is set.
+1. **Rounded Corners & Shared Zero-Gap Borders**: In `LayoutEngine.compute()`, the left (`Schema`) and right (`SQL`/`Inspector` + `Grid`) panels **share** the exact same divider column (`split_x`) and horizontal divider row (`split_y`), eliminating double walls (`││`) and visual gaps.
+2. **Focus Painting + Junction Stitching (`LayoutRects.render_junctions`)**: `TabulaApp.render_frame()` draws unfocused panels first and the focused panel **last** (so `BORDER_ACTIVE` cleanly wins along shared edges), then stitches the 4 exact intersection cells with `┬`, `┴`, `├`, `┤`. Likewise, `DataGridWidget` uses `draw_closed_h_divider()` to close its header separator into the panel frame (`├────┼────┤`).
+3. **13 Themes + Atomic JSON Persistence (`theme.py`, `config.py`)**: Every `ThemePalette` defines both 256-color and 8-color specs plus monochrome fallback. `Theme.set_theme()` re-initializes `curses.init_pair()` live (powering real-time preview inside `ThemePickerModal`), while `ConfigStore` persists atomically (`.tmp` + `replace()`) to `~/.config/tabula/config.json`.
+4. **Extended Key Decoding (`Ctrl+Enter`, `Shift`/`Ctrl`/`Alt+Arrows`)**: `_curses_main` enables `curses.raw()` (letting `Ctrl+C`/`S`/`X`/`V`/`Z`/`L` reach the editor cleanly instead of triggering TTY signals/XON-XOFF) and `curses.nonl()` (separating `Enter = 13` from `Ctrl+J = 10`), while `_read_key()` decodes ANSI CSI-u/xterm sequences (`[13;5u`, `[27;5;13~`, `[1;2A..D`, `[1;3A..B`, `[1;5C..D`) via non-blocking peek.
+5. **Defensive Curses Guards**: `sanitize_single_line()` strips control characters, `put_str()` subtracts 1 column on the final row to avoid the `(height-1, width-1)` trap, and every `addstr()` is guarded against `curses.error`.
 
 ### Pure Layout Geometry (`src/tabula/ui/layout.py`)
 

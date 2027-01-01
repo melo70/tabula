@@ -1,4 +1,4 @@
-"""Context-aware curses key dispatch and contextual keybinding hints."""
+"""Context-aware curses key dispatch, synthetic extended keys, and contextual hints."""
 
 from __future__ import annotations
 
@@ -7,6 +7,54 @@ from enum import Enum, auto
 
 from tabula.core.state import PanelId
 
+# Synthetic key codes (> 0x1000) decoded from extended terminal escape sequences
+KEY_CTRL_ENTER = 0x1001
+KEY_CTRL_LEFT = 0x1002
+KEY_CTRL_RIGHT = 0x1003
+KEY_CTRL_UP = 0x1004
+KEY_CTRL_DOWN = 0x1005
+KEY_SHIFT_UP = 0x1006
+KEY_SHIFT_DOWN = 0x1007
+KEY_SHIFT_LEFT = 0x1008
+KEY_SHIFT_RIGHT = 0x1009
+KEY_ALT_UP = 0x100A
+KEY_ALT_DOWN = 0x100B
+KEY_CTRL_HOME = 0x100C
+KEY_CTRL_END = 0x100D
+KEY_SHIFT_HOME = 0x100E
+KEY_SHIFT_END = 0x100F
+
+# Map ANSI CSI/SS3 escape tails (bytes after ESC) to synthetic key codes
+ESCAPE_SEQUENCE_MAP: dict[str, int] = {
+    # Ctrl+Enter (xterm modifyOtherKeys, kitty/CSI-u, Ghostty, WezTerm, VSCode)
+    "[13;5u": KEY_CTRL_ENTER,
+    "[27;5;13~": KEY_CTRL_ENTER,
+    "[13;5~": KEY_CTRL_ENTER,
+    "OM": KEY_CTRL_ENTER,
+    # Ctrl+Arrows
+    "[1;5A": KEY_CTRL_UP,
+    "[1;5B": KEY_CTRL_DOWN,
+    "[1;5C": KEY_CTRL_RIGHT,
+    "[1;5D": KEY_CTRL_LEFT,
+    "[5A": KEY_CTRL_UP,
+    "[5B": KEY_CTRL_DOWN,
+    "[5C": KEY_CTRL_RIGHT,
+    "[5D": KEY_CTRL_LEFT,
+    # Shift+Arrows
+    "[1;2A": KEY_SHIFT_UP,
+    "[1;2B": KEY_SHIFT_DOWN,
+    "[1;2C": KEY_SHIFT_RIGHT,
+    "[1;2D": KEY_SHIFT_LEFT,
+    # Alt+Arrows (Move Line Up/Down)
+    "[1;3A": KEY_ALT_UP,
+    "[1;3B": KEY_ALT_DOWN,
+    # Ctrl+Home / Ctrl+End / Shift+Home / Shift+End
+    "[1;5H": KEY_CTRL_HOME,
+    "[1;5F": KEY_CTRL_END,
+    "[1;2H": KEY_SHIFT_HOME,
+    "[1;2F": KEY_SHIFT_END,
+}
+
 
 class Action(Enum):
     """High-level user actions mapped from raw curses key codes."""
@@ -14,6 +62,7 @@ class Action(Enum):
     NOOP = auto()
     QUIT = auto()
     HELP = auto()
+    OPEN_THEME_PICKER = auto()
     FOCUS_SCHEMA = auto()
     FOCUS_SQL = auto()
     FOCUS_GRID = auto()
@@ -34,11 +83,14 @@ class Action(Enum):
     PAGE_DOWN = auto()
     HOME = auto()
     END = auto()
+    FIRST_COL = auto()
+    LAST_COL = auto()
     ACTIVATE = auto()
     TOGGLE_EXPAND = auto()
 
     # Grid & Staging
     EDIT_CELL = auto()
+    VIEW_RECORD = auto()
     INSERT_ROW = auto()
     DELETE_ROW = auto()
     SORT_COLUMN = auto()
@@ -50,10 +102,17 @@ class Action(Enum):
     ROLLBACK_STAGING = auto()
     EXPORT = auto()
 
-    # SQL Editor
+    # SQL Editor (Notepad++-style)
     ENTER_EDIT_MODE = auto()
     EXIT_EDIT_MODE = auto()
     EXECUTE_SQL = auto()
+    SQL_AUTOCOMPLETE = auto()
+    SQL_FIND = auto()
+    SQL_FIND_NEXT = auto()
+    SQL_REPLACE = auto()
+    SQL_GOTO_LINE = auto()
+    SQL_SAVE_FILE = auto()
+    SQL_OPEN_FILE = auto()
     NEW_TAB = auto()
     CLOSE_TAB = auto()
     NEXT_TAB = auto()
@@ -70,22 +129,41 @@ class KeyMap:
         if key == -1:
             return Action.NOOP
 
-        # SQL editor insert mode intercepts printable/editing keys separately
+        # SQL editor insert mode intercepts editing keys inside SqlEditorWidget,
+        # while delegating editor-level commands (Ctrl+Enter, Ctrl+L, Find/Replace, Save/Open)
         if panel == PanelId.SQL and sql_insert_mode:
             if key == 27:  # ESC
                 return Action.EXIT_EDIT_MODE
-            if key in (curses.KEY_F5, 18):  # F5 or Ctrl+R
+            if key in (KEY_CTRL_ENTER, 10, curses.KEY_F5, 18):  # Ctrl+Enter / Ctrl+J / F5 / Ctrl+R
                 return Action.EXECUTE_SQL
-            if key == 14:  # Ctrl+N
+            if key == 12:  # Ctrl+L -> resolve/autocomplete current table fields
+                return Action.SQL_AUTOCOMPLETE
+            if key == 6:  # Ctrl+F -> Find
+                return Action.SQL_FIND
+            if key == curses.KEY_F3:  # F3 -> Find Next
+                return Action.SQL_FIND_NEXT
+            if key in (8, curses.KEY_F4):  # Ctrl+H / F4 -> Find & Replace
+                return Action.SQL_REPLACE
+            if key == 7:  # Ctrl+G -> Go to Line
+                return Action.SQL_GOTO_LINE
+            if key == 19:  # Ctrl+S -> Save SQL file
+                return Action.SQL_SAVE_FILE
+            if key == 15:  # Ctrl+O -> Open SQL file
+                return Action.SQL_OPEN_FILE
+            if key == 14:  # Ctrl+N -> New tab
                 return Action.NEW_TAB
-            if key == 23:  # Ctrl+W
+            if key == 23:  # Ctrl+W -> Close tab
                 return Action.CLOSE_TAB
+            if key == 17:  # Ctrl+Q -> Quit
+                return Action.QUIT
             return Action.NOOP
 
         # Global shortcuts (normal mode)
         global_map: dict[int, Action] = {
             ord("q"): Action.QUIT,
+            17: Action.QUIT,  # Ctrl+Q
             ord("?"): Action.HELP,
+            ord("T"): Action.OPEN_THEME_PICKER,
             ord("1"): Action.FOCUS_SCHEMA,
             ord("2"): Action.FOCUS_SQL,
             ord("3"): Action.FOCUS_GRID,
@@ -100,6 +178,7 @@ class KeyMap:
             ord("u"): Action.UNDO,
             ord("U"): Action.REDO,
             18: Action.EXECUTE_SQL if panel == PanelId.SQL else Action.REDO,  # Ctrl+R
+            KEY_CTRL_ENTER: Action.EXECUTE_SQL,
             curses.KEY_F5: Action.EXECUTE_SQL,
             ord("x"): Action.EXPORT,
         }
@@ -139,6 +218,8 @@ class KeyMap:
         elif panel == PanelId.GRID:
             grid_map: dict[int, Action] = {
                 ord("e"): Action.EDIT_CELL,
+                ord("v"): Action.VIEW_RECORD,
+                ord(" "): Action.VIEW_RECORD,
                 ord("a"): Action.INSERT_ROW,
                 ord("d"): Action.DELETE_ROW,
                 ord("s"): Action.SORT_COLUMN,
@@ -146,6 +227,8 @@ class KeyMap:
                 ord("\\"): Action.CLEAR_FILTER,
                 ord("n"): Action.PAGE_DOWN,
                 ord("p"): Action.PAGE_UP,
+                ord("0"): Action.FIRST_COL,
+                ord("$"): Action.LAST_COL,
             }
             if key in grid_map:
                 return grid_map[key]
@@ -154,6 +237,14 @@ class KeyMap:
             sql_map: dict[int, Action] = {
                 ord("i"): Action.ENTER_EDIT_MODE,
                 ord("e"): Action.ENTER_EDIT_MODE,
+                12: Action.SQL_AUTOCOMPLETE,  # Ctrl+L works in normal mode too
+                6: Action.SQL_FIND,  # Ctrl+F
+                curses.KEY_F3: Action.SQL_FIND_NEXT,
+                8: Action.SQL_REPLACE,  # Ctrl+H
+                curses.KEY_F4: Action.SQL_REPLACE,
+                7: Action.SQL_GOTO_LINE,  # Ctrl+G
+                19: Action.SQL_SAVE_FILE,  # Ctrl+S
+                15: Action.SQL_OPEN_FILE,  # Ctrl+O
                 ord("t"): Action.NEW_TAB,
                 ord("w"): Action.CLOSE_TAB,
                 ord("["): Action.PREV_TAB,
@@ -178,14 +269,20 @@ class KeyMap:
         if panel == PanelId.SQL and sql_insert_mode:
             return [
                 ("Esc", "Normal"),
-                ("F5/^R", "Run SQL"),
-                ("^N", "New Tab"),
-                ("^W", "Close Tab"),
+                ("^Enter/F5", "Run"),
+                ("^L", "Fields"),
+                ("^F/^H", "Find/Repl"),
+                ("^C/^X/^V", "Clip"),
+                ("^Z/^Y", "Undo/Redo"),
+                ("^D", "DupLn"),
+                ("^/", "Comment"),
+                ("^S/^O", "Save/Open"),
             ]
 
         common = [
             ("1-4/Tab", "Panels"),
             ("z", "Zoom"),
+            ("T", "Theme"),
             ("c", "Commit"),
             ("?", "Help"),
             ("q", "Quit"),
@@ -202,7 +299,9 @@ class KeyMap:
         if panel == PanelId.SQL:
             return [
                 ("e/i", "Edit"),
-                ("F5/^R", "Run"),
+                ("^Enter/F5", "Run"),
+                ("^L", "Fields"),
+                ("^F/^H", "Find"),
                 ("t/w", "Tab+/-"),
                 ("[/]", "Switch"),
                 ("p/n", "History"),
@@ -217,13 +316,13 @@ class KeyMap:
             ]
         # Data Grid
         return [
+            ("h/j/k/l", "Nav"),
+            ("v/Space", "Record"),
             ("e/Enter", "Edit"),
-            ("a", "Add"),
-            ("d", "Del"),
+            ("a/d", "Add/Del"),
             ("s", "Sort"),
             ("/", "Filter"),
             ("u/U", "Undo/Redo"),
-            ("n/p", "Page"),
             ("x", "Export"),
             *common,
         ]

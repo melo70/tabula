@@ -42,9 +42,12 @@ class InspectorTab(Enum):
     DDL = "DDL"
 
 
+EditorSnapshot = tuple[list[str], int, int]
+
+
 @dataclass
 class SqlTabState:
-    """State of a single SQL editor buffer tab."""
+    """State of a single Notepad++-style SQL editor buffer tab."""
 
     title: str
     lines: list[str] = field(default_factory=lambda: [""])
@@ -52,6 +55,12 @@ class SqlTabState:
     cursor_col: int = 0
     scroll_row: int = 0
     scroll_col: int = 0
+    selection_anchor: tuple[int, int] | None = None
+    overwrite_mode: bool = False
+    dirty: bool = False
+    file_path: str | None = None
+    undo_stack: list[EditorSnapshot] = field(default_factory=list)
+    redo_stack: list[EditorSnapshot] = field(default_factory=list)
     last_message: str = ""
     last_elapsed_ms: float | None = None
 
@@ -59,10 +68,78 @@ class SqlTabState:
     def text(self) -> str:
         return "\n".join(self.lines)
 
-    def set_text(self, content: str) -> None:
+    def set_text(self, content: str, *, mark_dirty: bool = False) -> None:
         self.lines = content.splitlines() or [""]
         self.cursor_row = min(self.cursor_row, len(self.lines) - 1)
         self.cursor_col = min(self.cursor_col, len(self.lines[self.cursor_row]))
+        self.selection_anchor = None
+        self.dirty = mark_dirty
+
+    def push_undo(self, max_depth: int = 120) -> None:
+        """Record a snapshot before mutating the buffer."""
+        self.undo_stack.append((list(self.lines), self.cursor_row, self.cursor_col))
+        if len(self.undo_stack) > max_depth:
+            self.undo_stack.pop(0)
+        self.redo_stack.clear()
+
+    def editor_undo(self) -> bool:
+        if not self.undo_stack:
+            return False
+        self.redo_stack.append((list(self.lines), self.cursor_row, self.cursor_col))
+        lines, row, col = self.undo_stack.pop()
+        self.lines = lines or [""]
+        self.cursor_row = max(0, min(row, len(self.lines) - 1))
+        self.cursor_col = max(0, min(col, len(self.lines[self.cursor_row])))
+        self.selection_anchor = None
+        self.dirty = True
+        return True
+
+    def editor_redo(self) -> bool:
+        if not self.redo_stack:
+            return False
+        self.undo_stack.append((list(self.lines), self.cursor_row, self.cursor_col))
+        lines, row, col = self.redo_stack.pop()
+        self.lines = lines or [""]
+        self.cursor_row = max(0, min(row, len(self.lines) - 1))
+        self.cursor_col = max(0, min(col, len(self.lines[self.cursor_row])))
+        self.selection_anchor = None
+        self.dirty = True
+        return True
+
+    def clear_selection(self) -> None:
+        self.selection_anchor = None
+
+    def selection_range(self) -> tuple[tuple[int, int], tuple[int, int]] | None:
+        """Return ordered ``((start_row, start_col), (end_row, end_col))`` or None if empty."""
+        if self.selection_anchor is None:
+            return None
+        cur = (self.cursor_row, self.cursor_col)
+        if cur == self.selection_anchor:
+            return None
+        if self.selection_anchor < cur:
+            return (self.selection_anchor, cur)
+        return (cur, self.selection_anchor)
+
+    def selected_text(self) -> str:
+        """Return the currently selected text slice, or empty string if no selection."""
+        bounds = self.selection_range()
+        if bounds is None:
+            return ""
+        (r1, c1), (r2, c2) = bounds
+        if r1 == r2:
+            return self.lines[r1][c1:c2]
+        parts = [self.lines[r1][c1:]]
+        for r in range(r1 + 1, r2):
+            parts.append(self.lines[r])
+        parts.append(self.lines[r2][:c2])
+        return "\n".join(parts)
+
+    def execution_sql(self) -> str:
+        """Return selected SQL if a selection is active, otherwise the entire buffer."""
+        sel = self.selected_text().strip()
+        if sel:
+            return sel
+        return self.text.strip()
 
 
 @dataclass
@@ -115,6 +192,7 @@ class StateStore(Subject):
 
         self.db_path: str = config.db_path
         self.read_only: bool = config.read_only
+        self.theme_name: str = config.theme
         self.show_internal_tables: bool = config.show_internal_tables
         self.db_metrics: DbMetrics = DbMetrics(
             sqlite_version="3.x",
@@ -135,13 +213,15 @@ class StateStore(Subject):
         self.sql_tabs: list[SqlTabState] = [SqlTabState(title="Query 1")]
         self.active_sql_tab_index: int = 0
         self.sql_insert_mode: bool = False
+        self.clipboard: str = ""
+        self.search_query: str = ""
         self.query_history: list[str] = []
         self.query_history_index: int = -1
 
         self.inspector_tab: InspectorTab = InspectorTab.COLUMNS
         self.inspector_scroll: int = 0
 
-        self.status_message: str = "Ready. Press ? for help."
+        self.status_message: str = "Ready. Press ? for help, T for themes."
         self.status_level: str = "info"
         self.running: bool = True
 
@@ -244,9 +324,9 @@ class StateStore(Subject):
 
     # --- SQL editor tab management ---
 
-    def add_sql_tab(self, initial_text: str = "") -> SqlTabState:
+    def add_sql_tab(self, initial_text: str = "", *, title: str | None = None) -> SqlTabState:
         num = len(self.sql_tabs) + 1
-        tab = SqlTabState(title=f"Query {num}")
+        tab = SqlTabState(title=title or f"Query {num}")
         if initial_text:
             tab.set_text(initial_text)
         self.sql_tabs.append(tab)

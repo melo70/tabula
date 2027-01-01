@@ -466,12 +466,13 @@ Chi scrive TUI direttamente su `curses` incontra quasi sempre eccezioni `curses.
 3. Passare caratteri `\n`, `\r` o caratteri di controllo contenuti nei dati del database (che spostano il cursore su righe sbagliate).
 4. Invocare `curses.start_color()` o `curses.curs_set(0)` su terminali monocromatici o minimali (`TERM=dumb`).
 
-### Come `SafeRenderer` previene tutti e quattro i problemi (`src/tabula/ui/renderer.py`)
+### Come `SafeRenderer` e `LayoutEngine` ottengono l'estetica `btop` ad incroci chiusi (`renderer.py`, `layout.py`)
 
-1. `sanitize_single_line()` rimuove `\r`, `\n`, caratteri non stampabili ed espande le tabulazioni.
-2. `put_str()` gestisce offset `x < 0`, tronca `max_width` allo spazio effettivo `self._width - x`, e **sottrae esplicitamente 1 colonna sulla riga `y == self._height - 1`** per evitare la trappola della cella bottom-right.
-3. Ogni `self._window.addstr(...)` è protetta da `try / except curses.error: pass`.
-4. `Theme.init_curses()` (`src/tabula/ui/theme.py`) verifica `curses.has_colors()` e degrada automaticamente a `_build_monochrome_attrs()` (`A_BOLD`, `A_REVERSE`, `A_DIM`, `A_UNDERLINE`) se i colori non sono disponibili o se è attivo `--monochrome`.
+1. **Angoli curvi e bordi condivisi senza spazi**: in `LayoutEngine.compute()`, il pannello sinistro (`Schema`) e i pannelli destri (`SQL`/`Inspector` e `Grid`) **condividono** esattamente la stessa colonna divisoria (`split_x`) e la stessa riga divisoria orizzontale (`split_y`), eliminando i doppi bordi `││` o spazi vuoti.
+2. **Focus painting + chiusura giunzioni (`LayoutRects.render_junctions`)**: `TabulaApp.render_frame()` disegna prima i pannelli non attivi e per **ultimo** il pannello con focus (così il suo colore `BORDER_ACTIVE` prevale sui bordi condivisi), quindi ricuce esattamente i 4 punti di incrocio con `┬`, `┴`, `├`, `┤`. Allo stesso modo `DataGridWidget` usa `draw_closed_h_divider()` per chiudere la linea sotto gli header con `├────┼────┤`.
+3. **13 Temi + Persistenza JSON (`theme.py`, `config.py`)**: ogni `ThemePalette` dichiara sia indici `256-color` sia fallback `8-color`, più il fallback monocromatico puro; `Theme.set_theme()` aggiorna in diretta le coppie `curses.init_pair()` (abilitando la live preview del `ThemePickerModal`), mentre `ConfigStore` salva atomicamente (`.tmp` + `replace()`) in `~/.config/tabula/config.json`.
+4. **Decodifica sequenze estese (`Ctrl+Enter`, `Shift`/`Ctrl`/`Alt+Frecce`)**: `_curses_main` attiva `curses.raw()` (così `Ctrl+C`/`S`/`X`/`V`/`Z`/`L` non vengono intercettati dal driver TTY) e `curses.nonl()` (distinguendo `Enter = 13` da `Ctrl+J = 10`), mentre `_read_key()` decodifica con `nodelay(True)` le sequenze ANSI CSI-u/xterm (`[13;5u`, `[27;5;13~`, `[1;2A..D`, `[1;3A..B`, `[1;5C..D`).
+5. **Sicurezza `curses`**: `sanitize_single_line()` rimuove caratteri di controllo, `put_str()` sottrae 1 colonna sull'ultima riga per evitare la trappola della cella `(height-1, width-1)` e protegge ogni `addstr()` con `try / except curses.error`.
 
 ### Geometria Pura del Layout (`src/tabula/ui/layout.py`)
 

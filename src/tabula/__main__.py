@@ -5,12 +5,14 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 
 from tabula import __version__
 from tabula.app import TabulaApp
-from tabula.config import AppConfig
+from tabula.config import AppConfig, ConfigStore
 from tabula.db.connection import SQLiteConnection, SQLiteError
 from tabula.db.repository import SQLiteRepository
+from tabula.ui.theme import THEMES, list_themes
 
 _DEMO_SCHEMA_SQL = (
     "PRAGMA foreign_keys = ON;",
@@ -87,30 +89,51 @@ def build_parser() -> argparse.ArgumentParser:
         help="Open database in strict read-only mode (PRAGMA query_only = ON).",
     )
     parser.add_argument(
+        "-t",
+        "--theme",
+        default=None,
+        choices=sorted(THEMES.keys()),
+        help="Color theme key (overrides saved config; press 'T' in-app for live picker).",
+    )
+    parser.add_argument(
+        "--list-themes",
+        action="store_true",
+        help="List all built-in themes and exit.",
+    )
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=None,
+        help="Custom path to persistent JSON config file (default: ~/.config/tabula/config.json).",
+    )
+    parser.add_argument(
         "--ascii",
         action="store_true",
-        help="Use ASCII box drawing characters instead of Unicode.",
+        default=None,
+        help="Use ASCII box drawing characters instead of btop rounded Unicode borders.",
     )
     parser.add_argument(
         "--monochrome",
         action="store_true",
+        default=None,
         help="Disable curses color pairs and use monochrome attributes.",
     )
     parser.add_argument(
         "--page-size",
         type=int,
-        default=50,
-        help="Number of rows per page in the Data Grid (default: 50).",
+        default=None,
+        help="Number of rows per page in the Data Grid (default: 50 or config value).",
     )
     parser.add_argument(
         "--timeout",
         type=float,
-        default=5.0,
-        help="SQLite busy/lock timeout in seconds (default: 5.0).",
+        default=None,
+        help="SQLite busy/lock timeout in seconds (default: 5.0 or config value).",
     )
     parser.add_argument(
         "--show-internal",
         action="store_true",
+        default=None,
         help="Include internal sqlite_* catalog objects in the schema tree.",
     )
     parser.add_argument(
@@ -136,18 +159,33 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
+    if args.list_themes:
+        for pal in list_themes():
+            print(f"{pal.key:<16} {pal.name:<18} — {pal.description}")
+        return 0
+
     if args.demo and args.db_path != ":memory:":
         print("Error: --demo can only be used with an in-memory database.", file=sys.stderr)
         return 2
 
+    store = ConfigStore(args.config)
+    prefs = store.load()
+
     config = AppConfig(
         db_path=args.db_path,
         read_only=args.read_only,
-        ascii_borders=args.ascii,
-        monochrome=args.monochrome,
-        page_size=max(1, args.page_size),
-        busy_timeout_seconds=max(0.1, args.timeout),
-        show_internal_tables=args.show_internal,
+        theme=args.theme if args.theme is not None else prefs.theme,
+        ascii_borders=args.ascii if args.ascii is not None else prefs.ascii_borders,
+        monochrome=args.monochrome if args.monochrome is not None else prefs.monochrome,
+        page_size=max(1, args.page_size if args.page_size is not None else prefs.page_size),
+        busy_timeout_seconds=max(
+            0.1,
+            args.timeout if args.timeout is not None else prefs.busy_timeout_seconds,
+        ),
+        show_internal_tables=(
+            args.show_internal if args.show_internal is not None else prefs.show_internal_tables
+        ),
+        config_path=args.config,
     )
 
     try:

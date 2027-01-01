@@ -58,7 +58,10 @@ python3 -m tabula [db_path] [options]
 |---|---|---|---|
 | `db_path` | — | `:memory:` | Path to a SQLite file, SQLite URI (`file:...`), or `:memory:`. |
 | `--read-only` | `-r` | `False` | Opens the file with `?mode=ro` and enforces `PRAGMA query_only = ON`. All writes and DDL are blocked. |
-| `--ascii` | — | `False` | Uses plain ASCII characters (`+`, `-`, `|`) for borders instead of Unicode box-drawing characters. Useful for legacy SSH terminals. |
+| `--theme NAME` | `-t` | `btop_dark` | Selects one of the 13 built-in color themes (overrides saved config). |
+| `--list-themes` | — | — | Prints all 13 built-in themes and exits. |
+| `--config PATH` | — | `~/.config/tabula/config.json` | Custom path for persistent JSON user preferences. |
+| `--ascii` | — | `False` | Uses plain ASCII borders (`+`, `-`, `|`) instead of btop rounded Unicode corners (`╭ ╮ ╰ ╯`). |
 | `--monochrome` | — | `False` | Disables curses color pairs and uses bold/reverse/underline attributes only. |
 | `--page-size N` | — | `50` | Number of rows fetched per page in the Data Grid. |
 | `--timeout SEC` | — | `5.0` | SQLite busy/lock wait timeout in seconds (`PRAGMA busy_timeout`). |
@@ -127,31 +130,44 @@ Displays all objects discovered from `sqlite_master` grouped into four collapsib
 - **`i`**: Toggle visibility of internal SQLite objects (`sqlite_sequence`, `sqlite_stat1`, etc.).
 - **`r`**: Refresh the schema tree and active table data from disk.
 
-### `[2]` Multi-Tab SQL Editor
+### `[2]` Multi-Tab SQL Editor (Notepad++-Style)
 
-Write and execute arbitrary SQLite queries across multiple independent tabs.
+A full-featured multi-tab SQL editor modeled after desktop editors like Notepad++:
 
-- **Two Modes (Vim-inspired)**:
-  - **NORMAL mode** (default): navigate tabs (`[` / `]`), open a new tab (`t`), close the current tab (`w`), browse session query history (`p` / `n`), or press **`e`** / **`i`** / **`Enter`** to start typing.
-  - **INSERT mode**: type SQL freely with multi-line editing, `Tab` (2-space indent), `Backspace`, `Delete`, `Home`/`End`, and lightweight syntax highlighting for SQL keywords, string literals, and `--` comments. Press **`Esc`** to return to NORMAL mode.
-- **Executing SQL**: Press **`F5`** or **`Ctrl+R`** in either mode.
-  - `SELECT` / `WITH` / `PRAGMA` statements populate `[3] Grid` with the query result and display execution time in milliseconds.
-  - DDL statements (`CREATE`, `ALTER`, `DROP`, `VACUUM`) automatically trigger a full refresh of `[1] Schema`.
-  - Write and DDL statements are blocked automatically if Tabula was launched with `--read-only`.
+- **Two Modes**:
+  - **NORMAL** (default): switch tabs (`[`/`]`), create/close tabs (`t`/`w`), browse query history (`p`/`n`), search (`Ctrl+F`/`Ctrl+H`), or press **`e`** / **`i`** / **`Enter`** to start editing.
+  - **INSERT**: syntax highlighting (keywords, strings, numbers, `--` comments), **auto-indent** on `Enter`, **bracket matching** on `(` / `)`, `INS`/`OVR` toggle (`Insert`), `Ln X, Col Y` status line, and dirty `*` badge. Press **`Esc`** to return to NORMAL.
+- **Field Autocomplete with `Ctrl+L`**:
+  - Resolves columns of the active table (or the table/alias referenced in `FROM`/`JOIN`/`UPDATE`/`INTO`, e.g. `SELECT p.pr` + `Ctrl+L`!).
+  - Completes unambiguous prefixes immediately; otherwise opens an inline popup showing column names, types, and `PK`/`NN` tags (`Enter` inserts selected field, **`Ctrl+A`** inserts **all columns comma-separated**, `Esc` closes).
+- **Executing SQL with `Ctrl+Enter`** (aliases: `F5` / `Ctrl+J` / `Ctrl+R`):
+  - Executes the **selected text** if a selection is active, otherwise the entire buffer.
+  - Read queries populate `[3] Grid` (fully navigable); DDL statements automatically refresh `[1] Schema`.
+- **Notepad++ Editing Shortcuts**:
+  - **Selection**: `Shift+Arrows`, `Shift+Home`/`End`, `Ctrl+Space` (toggle anchor), `Ctrl+A` (Select All).
+  - **Clipboard**: `Ctrl+C` (Copy), `Ctrl+X` (Cut), `Ctrl+V` (Paste).
+  - **Editor Undo / Redo**: `Ctrl+Z` / `Ctrl+Y`.
+  - **Line Operations**: `Ctrl+D` (Duplicate line/selection), `Ctrl+K` (Delete line), `Alt+Up`/`Down` (Move line up/down), `Ctrl+/` (Toggle `-- ` SQL comment), `Tab`/`Shift-Tab` (Indent/Unindent single or multi-line selection), `Ctrl+Left`/`Right` (Word jump).
+  - **Find, Replace & Files**: `Ctrl+F` (Find with all-match highlights), `F3` (Find Next), `Ctrl+H` / `F4` (Find & Replace All), `Ctrl+G` (Go to Line), `Ctrl+S` (Save `.sql`), `Ctrl+O` (Open `.sql`).
 
-### `[3]` Data Grid
+### `[3]` Data Grid (Tables, Query Results & Staging)
 
-A high-density tabular viewer and safe staging editor.
+Displays both tables and **arbitrary SQL query results** in a navigable grid with **full current-record highlighting**:
 
-- **Navigation**: `h`/`j`/`k`/`l` or arrow keys; `g`/`Home` (first row), `G`/`End` (last row).
-- **Pagination**: `n` / `PgDn` (next page), `p` / `PgUp` (previous page).
-- **Sorting**: Press **`s`** on any column to cycle `ASC (▲)` -> `DESC (▼)` -> `OFF`.
-- **Filtering (`WHERE`)**: Press **`/`** to enter a SQLite `WHERE` expression (for example: `priority = 1 AND done = 0`). Press **`\`** to clear the filter.
-- **Staging Edits**:
-  - **`e`** or **`Enter`**: Edit the active cell in a modal dialog. Press **`Ctrl+N`** inside the input box to toggle SQL `NULL`.
-  - **`a`**: Append a new staged `INSERT` row (`[+]`) at the bottom of the grid, then press `e` on each column to populate it.
-  - **`d`**: Mark/unmark a persisted row for `DELETE` (`[-]`), or remove a newly staged `INSERT` row.
-  - **`u` / `U`**: Undo / Redo staged changes step by step.
+- **Current Record Highlight**: The entire active row is highlighted continuously across all columns with a `▸` pointer in the gutter while the active cell stands out further; the header badge displays `Row X/Y`.
+- **Navigation**: `h`/`j`/`k`/`l` or arrows; `0`/`$` (first/last column), `g`/`Home` and `G`/`End` (first/last row), `n`/`p` or `PgDn`/`PgUp` (pages).
+- **Record Viewer (`v` or `Space`)**: Opens a clean vertical `column : value` inspector for the current row—ideal for wide SQL query results.
+- **Sorting & `WHERE` Filtering**: **`s`** cycles `ASC (▲)` -> `DESC (▼)` -> `OFF`; **`/`** sets a `WHERE` filter; **`\`** clears it.
+- **Staging Edits**: **`e`**/`Enter` edits the cell (`Ctrl+N` toggles `NULL`), **`a`** stages `[+]`, **`d`** marks/unmarks `[-]`, **`u`/`U`** Undo/Redo.
+
+### Customizing Graphics: 13 Themes + Persistent Config (`T`)
+
+Press **`T`** (Shift+T) in normal mode to open the **Live-Preview Theme Picker**:
+
+- **13 built-in themes**: `btop_dark`, `dracula`, `nord`, `gruvbox`, `monokai`, `tokyo_night`, `catppuccin`, `solarized_dark`, `one_dark`, `matrix`, `cyberpunk`, `amber_crt`, `crimson_ember`.
+- Moving with `Up`/`Down` (`j`/`k`) updates the entire dashboard **live behind the modal**.
+- Pressing **`Enter`** applies and **persists** the theme to `~/.config/tabula/config.json` (or `--config` / `$XDG_CONFIG_HOME/tabula/config.json`).
+- Pressing **`Esc`** reverts to the previous theme without saving.
 
 ### `[4]` Structure & DDL Inspector
 
@@ -339,6 +355,7 @@ erDiagram
 - `1`, `2`, `3`, `4` — Focus Schema / SQL / Grid / Inspector
 - `Tab` / `Shift-Tab` — Cycle panels
 - `z` — Zoom / unzoom active panel
+- `T` — Open live-preview Theme Picker (13 themes, saved to `config.json`)
 - `r` — Refresh schema & active table
 - `I` — Run `PRAGMA integrity_check`
 - `c` — Open Commit Preview modal
@@ -350,8 +367,8 @@ erDiagram
 
 ### Panel-Specific Shortcuts
 - **Schema `[1]`**: `j`/`k` move · `Enter` load object · `Space`/`h`/`l` fold/unfold · `i` toggle `sqlite_*`
-- **SQL `[2]`**: `e`/`i` insert mode · `Esc` normal mode · `F5`/`Ctrl+R` run query · `t`/`w` (`Ctrl+N`/`Ctrl+W` in insert mode) new/close tab · `[`/`]` switch tab · `p`/`n` query history
-- **Grid `[3]`**: `h`/`j`/`k`/`l` move cell · `e`/`Enter` edit cell (`Ctrl+N` = `NULL`) · `a` add row · `d` delete/undelete row · `s` sort column · `/` filter `WHERE` · `\` clear filter · `n`/`p` next/prev page
+- **SQL `[2]`**: `e`/`i` insert mode · `Esc` normal · `Ctrl+Enter`/`F5` run query · `Ctrl+L` field autocomplete · `Ctrl+C`/`X`/`V` clipboard · `Ctrl+Z`/`Y` undo/redo · `Ctrl+D` dup line · `Ctrl+K` del line · `Alt+Up`/`Down` move line · `Ctrl+/` comment · `Ctrl+F`/`F3`/`Ctrl+H`/`Ctrl+G` find/replace/goto · `Ctrl+S`/`O` save/open `.sql` · `t`/`w` (`Ctrl+N`/`W`) tab · `[`/`]` switch · `p`/`n` history
+- **Grid `[3]`**: `h`/`j`/`k`/`l` navigate (current record highlighted with `▸`) · `0`/`$` first/last col · `v`/`Space` Record Viewer · `e`/`Enter` edit cell (`Ctrl+N` = `NULL`) · `a` add row · `d` delete/undelete · `s` sort · `/` filter `WHERE` · `\` clear filter · `n`/`p` next/prev page
 - **Inspector `[4]`**: `h`/`l` or `[`/`]` switch sub-tab · `j`/`k` scroll
 
 ---

@@ -8,7 +8,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
-from tabula.config import AppConfig
+from tabula.config import AppConfig, ConfigStore
 from tabula.core.state import InspectorTab, PanelId, StateStore
 from tabula.db.connection import (
     DatabaseLockedError,
@@ -16,7 +16,7 @@ from tabula.db.connection import (
     SQLiteConnection,
     SQLiteError,
 )
-from tabula.db.introspection import SchemaObject
+from tabula.db.introspection import SchemaObject, TableDetails
 from tabula.db.repository import SQLiteRepository
 from tabula.patterns.command import (
     CommandHistory,
@@ -31,10 +31,10 @@ from tabula.patterns.command import (
 )
 from tabula.patterns.factory import ModalFactory, PanelFactory
 from tabula.patterns.strategy import ExportStrategyRegistry
-from tabula.ui.keymap import Action, KeyMap
+from tabula.ui.keymap import ESCAPE_SEQUENCE_MAP, Action, KeyMap
 from tabula.ui.layout import LayoutEngine
 from tabula.ui.renderer import SafeRenderer
-from tabula.ui.theme import ColorRole, Theme
+from tabula.ui.theme import ColorRole, Theme, list_themes
 from tabula.ui.widgets.base import CompositeWidget
 from tabula.ui.widgets.data_grid import DataGridWidget
 from tabula.ui.widgets.inspector import InspectorWidget
@@ -65,7 +65,7 @@ def coerce_cell_value(raw: str | None, *, is_null: bool, col_type: str = "") -> 
 
 
 class TabulaApp:
-    """Main application controller wiring state, repository, commands, and curses UI."""
+    """Main application controller wiring state, repository, commands, themes, and curses UI."""
 
     def __init__(
         self,
@@ -74,6 +74,9 @@ class TabulaApp:
         repository: SQLiteRepository | None = None,
     ) -> None:
         self.config = config
+        self.config_store = ConfigStore(config.config_path)
+        self.theme = Theme(config.theme, monochrome=config.monochrome)
+
         if repository is None:
             conn = SQLiteConnection(
                 config.db_path,
@@ -116,7 +119,37 @@ class TabulaApp:
         self._active_modal = None
         self._modal_callback = None
 
+    # --- Theme Switching & Persistence ---
+
+    def apply_theme(self, theme_key: str, *, persist: bool = False) -> None:
+        """Apply a built-in theme immediately and optionally persist it to config.json."""
+        self.theme.set_theme(theme_key)
+        self.state.theme_name = self.theme.name
+        if persist:
+            try:
+                self.config_store.update(theme=self.theme.name)
+            except OSError as exc:
+                self.state.set_status(
+                    f"Theme applied, but failed to save config: {exc}",
+                    level="warn",
+                )
+                return
+
     # --- Data & Schema Loading ---
+
+    def _lookup_table_details(self, table_name: str) -> TableDetails | None:
+        cached = self.state.table_details_cache.get(table_name)
+        if cached is not None:
+            return cached
+        obj = self.state.schema_tree.find_object(table_name)
+        if obj is None or obj.obj_type not in ("table", "view"):
+            return None
+        try:
+            details = self.repository.get_table_details(obj.name)
+            self.state.table_details_cache[obj.name] = details
+            return details
+        except SQLiteError:
+            return None
 
     def refresh_schema(self, *, auto_select: bool = False) -> None:
         """Reload SQLite schema tree and database metrics."""
@@ -198,7 +231,7 @@ class TabulaApp:
     # --- Rendering ---
 
     def render_frame(self, renderer: SafeRenderer) -> None:
-        """Render one complete frame onto ``renderer``."""
+        """Render one complete frame with btop closed junctions onto ``renderer``."""
         height, width = renderer.sync_size()
         layout = self.layout_engine.compute(height, width, self.state.zoomed_panel)
         renderer.clear()
@@ -232,18 +265,32 @@ class TabulaApp:
             renderer.flush()
             return
 
+        # Render unfocused panels first, focused panel last so active border color wins on shared edges
         dashboard = CompositeWidget()
+        focused_entry: tuple[PanelId, Any, Any] | None = None
         for panel_id, widget in self.panels.items():
             rect = layout.rect_for_panel(panel_id, self.state.top_right_panel)
-            if rect is not None and not rect.is_empty:
-                if self.state.zoomed_panel is not None and panel_id != self.state.zoomed_panel:
-                    continue
-                dashboard.add_child(
-                    widget,
-                    rect,
-                    focused=(self.state.active_panel == panel_id and self._active_modal is None),
-                )
+            if rect is None or rect.is_empty:
+                continue
+            if self.state.zoomed_panel is not None and panel_id != self.state.zoomed_panel:
+                continue
+            is_focused = self.state.active_panel == panel_id and self._active_modal is None
+            if is_focused:
+                focused_entry = (panel_id, widget, rect)
+            else:
+                dashboard.add_child(widget, rect, focused=False)
+
+        if focused_entry is not None:
+            dashboard.add_child(focused_entry[1], focused_entry[2], focused=True)
+
         dashboard.render(renderer, layout.top_bar)
+
+        # Stitch closed T-junctions across shared borders (zero gaps)
+        layout.render_junctions(
+            renderer,
+            active_panel=self.state.active_panel,
+            modal_open=self._active_modal is not None,
+        )
 
         if self._active_modal is not None:
             self._active_modal.render(renderer, layout)
@@ -253,7 +300,7 @@ class TabulaApp:
     # --- Event Dispatch ---
 
     def handle_key(self, key: int) -> None:
-        """Process a single curses key code."""
+        """Process a single curses key code (or decoded synthetic extended key)."""
         if key in (-1, curses.KEY_RESIZE):
             return
 
@@ -267,6 +314,11 @@ class TabulaApp:
                     cb(result)
             return
 
+        # SQL autocomplete popup captures navigation & typing while open
+        if self.state.active_panel == PanelId.SQL and self.sql_widget.autocomplete.active:
+            if self.sql_widget.handle_autocomplete_key(key):
+                return
+
         # SQL editor insert mode
         if self.state.active_panel == PanelId.SQL and self.state.sql_insert_mode:
             action = self.keymap.resolve(key, PanelId.SQL, sql_insert_mode=True)
@@ -277,6 +329,27 @@ class TabulaApp:
             if action == Action.EXECUTE_SQL:
                 self._execute_active_sql()
                 return
+            if action == Action.SQL_AUTOCOMPLETE:
+                self._trigger_sql_autocomplete()
+                return
+            if action == Action.SQL_FIND:
+                self._open_sql_find()
+                return
+            if action == Action.SQL_FIND_NEXT:
+                self._sql_find_next()
+                return
+            if action == Action.SQL_REPLACE:
+                self._open_sql_replace()
+                return
+            if action == Action.SQL_GOTO_LINE:
+                self._open_sql_goto_line()
+                return
+            if action == Action.SQL_SAVE_FILE:
+                self._open_sql_save()
+                return
+            if action == Action.SQL_OPEN_FILE:
+                self._open_sql_load()
+                return
             if action == Action.NEW_TAB:
                 self.state.add_sql_tab()
                 self.state.set_status(f"Opened {self.state.active_sql_tab.title}.")
@@ -284,6 +357,9 @@ class TabulaApp:
             if action == Action.CLOSE_TAB:
                 self.state.close_active_sql_tab()
                 self.state.set_status("Closed SQL tab.")
+                return
+            if action == Action.QUIT:
+                self._request_quit()
                 return
             self.sql_widget.handle_insert_key(key)
             return
@@ -300,6 +376,9 @@ class TabulaApp:
             return
         if action == Action.HELP:
             self.open_modal(ModalFactory.create_help())
+            return
+        if action == Action.OPEN_THEME_PICKER:
+            self._open_theme_picker()
             return
         if action == Action.FOCUS_SCHEMA:
             self.state.set_active_panel(PanelId.SCHEMA)
@@ -407,6 +486,10 @@ class TabulaApp:
             self.grid_widget.jump_home()
         elif action == Action.END:
             self.grid_widget.jump_end()
+        elif action == Action.FIRST_COL:
+            self.grid_widget.jump_first_col()
+        elif action == Action.LAST_COL:
+            self.grid_widget.jump_last_col()
         elif action == Action.PAGE_DOWN:
             if self.state.grid.page + 1 < self.state.grid.total_pages:
                 self.state.grid.page += 1
@@ -415,8 +498,13 @@ class TabulaApp:
             if self.state.grid.page > 0:
                 self.state.grid.page -= 1
                 self.load_active_table_page(reset_cursor=True)
+        elif action == Action.VIEW_RECORD:
+            self._open_record_viewer()
         elif action in (Action.EDIT_CELL, Action.ACTIVATE):
-            self._open_cell_editor()
+            if self.state.grid.is_editable and not self.state.read_only:
+                self._open_cell_editor()
+            else:
+                self._open_record_viewer()
         elif action == Action.INSERT_ROW:
             self._stage_new_row()
         elif action == Action.DELETE_ROW:
@@ -434,7 +522,21 @@ class TabulaApp:
     def _handle_sql_normal_action(self, action: Action) -> None:
         if action in (Action.ENTER_EDIT_MODE, Action.ACTIVATE):
             self.state.sql_insert_mode = True
-            self.state.set_status("SQL Editor: INSERT mode (Esc for NORMAL, F5/^R to Run).")
+            self.state.set_status("SQL Editor: INSERT mode (Ctrl+Enter:Run, Ctrl+L:Fields, Esc:Normal).")
+        elif action == Action.SQL_AUTOCOMPLETE:
+            self._trigger_sql_autocomplete()
+        elif action == Action.SQL_FIND:
+            self._open_sql_find()
+        elif action == Action.SQL_FIND_NEXT:
+            self._sql_find_next()
+        elif action == Action.SQL_REPLACE:
+            self._open_sql_replace()
+        elif action == Action.SQL_GOTO_LINE:
+            self._open_sql_goto_line()
+        elif action == Action.SQL_SAVE_FILE:
+            self._open_sql_save()
+        elif action == Action.SQL_OPEN_FILE:
+            self._open_sql_load()
         elif action == Action.NEW_TAB:
             self.state.add_sql_tab()
             self.state.set_status(f"Opened {self.state.active_sql_tab.title}.")
@@ -472,7 +574,147 @@ class TabulaApp:
         elif action == Action.HOME:
             self.state.inspector_scroll = 0
 
+    # --- SQL Editor Notepad++ Actions ---
+
+    def _trigger_sql_autocomplete(self) -> None:
+        msg = self.sql_widget.trigger_autocomplete(self._lookup_table_details)
+        self.state.set_status(msg)
+
+    def _open_sql_find(self) -> None:
+        modal = ModalFactory.create_find_dialog(self.state.search_query)
+
+        def on_done(res: ModalResult) -> None:
+            if not res.confirmed:
+                return
+            query = res.value or ""
+            if not query:
+                self.state.search_query = ""
+                self.state.set_status("Cleared search highlight.")
+                return
+            if self.sql_widget.find_next(query, start_from_cursor=True):
+                self.state.set_status(f"Found '{query}' (F3 for next).")
+            else:
+                self.state.set_status(f"Not found: '{query}'.", level="warn")
+
+        self.open_modal(modal, on_done)
+
+    def _sql_find_next(self) -> None:
+        if not self.state.search_query:
+            self._open_sql_find()
+            return
+        if self.sql_widget.find_next(self.state.search_query, start_from_cursor=True):
+            self.state.set_status(f"Next match for '{self.state.search_query}'.")
+        else:
+            self.state.set_status(f"No matches for '{self.state.search_query}'.", level="warn")
+
+    def _open_sql_replace(self) -> None:
+        modal = ModalFactory.create_replace_dialog(self.state.search_query)
+
+        def on_done(res: ModalResult) -> None:
+            if not res.confirmed or not res.value:
+                return
+            count = self.sql_widget.replace_all(res.value, res.secondary_value or "")
+            self.state.set_status(
+                f"Replaced {count} occurrence(s) of '{res.value}'.",
+                level="success" if count else "info",
+            )
+
+        self.open_modal(modal, on_done)
+
+    def _open_sql_goto_line(self) -> None:
+        tab = self.state.active_sql_tab
+        modal = ModalFactory.create_goto_line_dialog(len(tab.lines))
+
+        def on_done(res: ModalResult) -> None:
+            if not res.confirmed or not res.value:
+                return
+            try:
+                line_num = int(res.value.strip())
+            except ValueError:
+                self.state.set_status("Invalid line number.", level="warn")
+                return
+            self.sql_widget.goto_line(line_num)
+            self.state.set_status(f"Moved to line {self.state.active_sql_tab.cursor_row + 1}.")
+
+        self.open_modal(modal, on_done)
+
+    def _open_sql_save(self) -> None:
+        tab = self.state.active_sql_tab
+        default_path = tab.file_path or f"{tab.title.lower().replace(' ', '_')}.sql"
+        modal = ModalFactory.create_file_path_dialog(
+            "Save SQL Buffer",
+            "Output .sql file path:",
+            default_path,
+        )
+
+        def on_done(res: ModalResult) -> None:
+            if not res.confirmed or not res.value:
+                return
+            try:
+                out = Path(res.value.strip()).expanduser()
+                out.write_text(tab.text + "\n", encoding="utf-8")
+                tab.file_path = str(out)
+                tab.title = out.name
+                tab.dirty = False
+                self.state.set_status(f"Saved SQL to {out}.", level="success")
+            except OSError as exc:
+                self.open_modal(ModalFactory.create_error("Save Failed", str(exc)))
+
+        self.open_modal(modal, on_done)
+
+    def _open_sql_load(self) -> None:
+        modal = ModalFactory.create_file_path_dialog(
+            "Open SQL File",
+            "Path to .sql file to load into a tab:",
+            "",
+        )
+
+        def on_done(res: ModalResult) -> None:
+            if not res.confirmed or not res.value:
+                return
+            try:
+                src = Path(res.value.strip()).expanduser()
+                content = src.read_text(encoding="utf-8")
+                tab = self.state.add_sql_tab(content, title=src.name)
+                tab.file_path = str(src)
+                tab.dirty = False
+                self.state.set_status(f"Opened {src}.", level="success")
+            except OSError as exc:
+                self.open_modal(ModalFactory.create_error("Open Failed", str(exc)))
+
+        self.open_modal(modal, on_done)
+
+    def _open_theme_picker(self) -> None:
+        palettes = list_themes()
+        modal = ModalFactory.create_theme_picker(
+            palettes,
+            self.theme.name,
+            on_preview=lambda key: self.apply_theme(key, persist=False),
+        )
+
+        def on_done(res: ModalResult) -> None:
+            if res.confirmed and res.selected_option:
+                self.apply_theme(res.selected_option, persist=True)
+                self.state.set_status(
+                    f"Theme '{self.theme.display_name}' saved to {self.config_store.path}.",
+                    level="success",
+                )
+            elif res.selected_option:
+                self.apply_theme(res.selected_option, persist=False)
+                self.state.set_status("Theme selection cancelled.")
+
+        self.open_modal(modal, on_done)
+
     # --- Editing, Staging, Commit, SQL, Export Operations ---
+
+    def _open_record_viewer(self) -> None:
+        lines = self.grid_widget.current_record_lines()
+        if not lines:
+            self.state.set_status("No record selected.")
+            return
+        row_num = self.state.grid.cursor_row + 1
+        src = self.state.grid.source_table or "Query Result"
+        self.open_modal(ModalFactory.create_record_detail(f"Record #{row_num} — {src}", lines))
 
     def _require_editable_grid(self) -> bool:
         if self.state.read_only:
@@ -673,7 +915,7 @@ class TabulaApp:
 
     def _execute_active_sql(self) -> None:
         tab = self.state.active_sql_tab
-        sql = tab.text.strip()
+        sql = tab.execution_sql()
         if not sql:
             self.state.set_status("SQL buffer is empty.", level="warn")
             return
@@ -756,30 +998,70 @@ class TabulaApp:
             self.state.set_status(str(exc), level="error")
             self.open_modal(ModalFactory.create_error(title, str(exc)))
 
-    # --- Curses Lifecycle ---
+    # --- Curses Lifecycle & Extended Key Decoder ---
+
+    @staticmethod
+    def _read_key(stdscr: curses.window) -> int:
+        """Read a key, decoding extended ANSI sequences (Ctrl+Enter, Shift/Ctrl/Alt+Arrows)."""
+        key = stdscr.getch()
+        if key != 27:
+            return key
+
+        stdscr.nodelay(True)
+        try:
+            seq_chars: list[str] = []
+            for _ in range(16):
+                nxt = stdscr.getch()
+                if nxt == -1:
+                    break
+                if 0 <= nxt <= 127:
+                    seq_chars.append(chr(nxt))
+                    tail = "".join(seq_chars)
+                    if tail in ESCAPE_SEQUENCE_MAP:
+                        return ESCAPE_SEQUENCE_MAP[tail]
+                    if nxt in (ord("~"), ord("u")) or (len(seq_chars) >= 2 and chr(nxt).isalpha()):
+                        break
+        finally:
+            stdscr.nodelay(False)
+
+        if not seq_chars:
+            return 27  # Plain ESC key
+        return ESCAPE_SEQUENCE_MAP.get("".join(seq_chars), 27)
 
     def _curses_main(self, stdscr: curses.window) -> None:
         try:
             curses.curs_set(0)
         except curses.error:
             pass
+        try:
+            curses.raw()
+            curses.nonl()
+        except curses.error:
+            pass
+
         stdscr.keypad(True)
-        theme = Theme(monochrome=self.config.monochrome)
-        theme.init_curses()
+        self.theme.init_curses()
         renderer = SafeRenderer(
             stdscr,
-            theme,
+            self.theme,
             ascii_borders=self.config.ascii_borders,
         )
 
-        while self.state.running:
-            self.render_frame(renderer)
+        try:
+            while self.state.running:
+                self.render_frame(renderer)
+                try:
+                    key = self._read_key(stdscr)
+                except KeyboardInterrupt:
+                    self._request_quit()
+                    continue
+                self.handle_key(key)
+        finally:
             try:
-                key = stdscr.getch()
-            except KeyboardInterrupt:
-                self._request_quit()
-                continue
-            self.handle_key(key)
+                curses.nl()
+                curses.noraw()
+            except curses.error:
+                pass
 
     def run(self) -> None:
         """Start the interactive curses application loop."""

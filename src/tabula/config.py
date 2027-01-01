@@ -1,8 +1,19 @@
-"""Application configuration, limits, themes, and keybinding defaults."""
+"""Application configuration, persistent user preferences, and layout limits."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import json
+import os
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import Any
+
+
+def default_config_path() -> Path:
+    """Return the XDG-compliant path to Tabula's persistent JSON config file."""
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    base = Path(xdg).expanduser() if xdg else Path.home() / ".config"
+    return base / "tabula" / "config.json"
 
 
 @dataclass(frozen=True)
@@ -14,9 +25,93 @@ class LayoutLimits:
     left_ratio: float = 0.25
     left_min_width: int = 20
     left_max_width: int = 40
-    top_right_ratio: float = 0.42
-    top_right_min_height: int = 7
+    top_right_ratio: float = 0.44
+    top_right_min_height: int = 8
     bottom_right_min_height: int = 7
+
+
+@dataclass(frozen=True)
+class UserPreferences:
+    """Persistent user preferences serialized to ``config.json``."""
+
+    theme: str = "btop_dark"
+    ascii_borders: bool = False
+    monochrome: bool = False
+    page_size: int = 50
+    busy_timeout_seconds: float = 5.0
+    show_internal_tables: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "theme": self.theme,
+            "ascii_borders": self.ascii_borders,
+            "monochrome": self.monochrome,
+            "page_size": self.page_size,
+            "busy_timeout_seconds": self.busy_timeout_seconds,
+            "show_internal_tables": self.show_internal_tables,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> UserPreferences:
+        defaults = cls()
+        theme = str(data.get("theme", defaults.theme))
+        ascii_borders = bool(data.get("ascii_borders", defaults.ascii_borders))
+        monochrome = bool(data.get("monochrome", defaults.monochrome))
+        try:
+            page_size = max(1, int(data.get("page_size", defaults.page_size)))
+        except (TypeError, ValueError):
+            page_size = defaults.page_size
+        try:
+            timeout = max(0.1, float(data.get("busy_timeout_seconds", defaults.busy_timeout_seconds)))
+        except (TypeError, ValueError):
+            timeout = defaults.busy_timeout_seconds
+        show_internal = bool(data.get("show_internal_tables", defaults.show_internal_tables))
+        return cls(
+            theme=theme,
+            ascii_borders=ascii_borders,
+            monochrome=monochrome,
+            page_size=page_size,
+            busy_timeout_seconds=timeout,
+            show_internal_tables=show_internal,
+        )
+
+
+class ConfigStore:
+    """Loads and persists ``UserPreferences`` to a JSON file safely."""
+
+    def __init__(self, path: Path | None = None) -> None:
+        self._path = path if path is not None else default_config_path()
+
+    @property
+    def path(self) -> Path:
+        return self._path
+
+    def load(self) -> UserPreferences:
+        """Load preferences from disk, falling back to defaults on missing/corrupt files."""
+        if not self._path.exists():
+            return UserPreferences()
+        try:
+            raw = json.loads(self._path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                return UserPreferences.from_dict(raw)
+        except (OSError, json.JSONDecodeError):
+            pass
+        return UserPreferences()
+
+    def save(self, prefs: UserPreferences) -> None:
+        """Atomically persist user preferences to disk."""
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps(prefs.to_dict(), indent=2, sort_keys=True) + "\n"
+        tmp_path = self._path.with_suffix(".json.tmp")
+        tmp_path.write_text(payload, encoding="utf-8")
+        tmp_path.replace(self._path)
+
+    def update(self, **changes: Any) -> UserPreferences:
+        """Load current preferences, apply field updates, save, and return the result."""
+        current = self.load()
+        updated = replace(current, **changes)
+        self.save(updated)
+        return updated
 
 
 @dataclass(frozen=True)
@@ -25,6 +120,7 @@ class AppConfig:
 
     db_path: str = ":memory:"
     read_only: bool = False
+    theme: str = "btop_dark"
     ascii_borders: bool = False
     monochrome: bool = False
     page_size: int = 50
@@ -34,4 +130,5 @@ class AppConfig:
     show_internal_tables: bool = False
     max_col_width: int = 36
     min_col_width: int = 6
+    config_path: Path | None = None
     layout: LayoutLimits = field(default_factory=LayoutLimits)

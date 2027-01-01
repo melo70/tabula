@@ -16,7 +16,7 @@ class InspectorWidget(Panel):
 
     @property
     def title(self) -> str:
-        return "[2] SQL | [4] Inspector"
+        return "[2] SQL │ [4] Inspector"
 
     def right_badge(self) -> str:
         if self._state.selected_object is None:
