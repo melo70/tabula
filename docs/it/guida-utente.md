@@ -134,21 +134,22 @@ Mostra tutti gli oggetti letti da `sqlite_master` divisi in quattro categorie ri
 
 Un vero editor multi-scheda per scrivere, formattare ed eseguire query SQLite con la produttività di un editor desktop come Notepad++:
 
-- **Due modalità operative**:
-  - **NORMAL** (predefinita): gestisce i tab (`t`/`w`, `[`/`]`), cronologia query (`p`/`n`), ricerca (`Ctrl+F`/`Ctrl+H`) o entra in modifica con **`e`** / **`i`** / **`Enter`**.
-  - **INSERT**: scrittura fluida con evidenziazione di keyword SQL, stringhe, numeri e commenti `--`, **auto-indentazione** su `Enter`, **bracket matching** automatico su `(` e `)`, modalità `INS`/`OVR` (`Insert`), barra di stato con `Ln X, Col Y` e indicatore `*` di modifica. Premi **`Esc`** per tornare in NORMAL.
-- **Autocompletamento campi con `Ctrl+L`**:
-  - Risolve automaticamente le colonne della tabella attiva (o della tabella/alias indicato in `FROM` / `JOIN` / `UPDATE` / `INTO`, ad es. `SELECT p.pr` + `Ctrl+L`!).
-  - Se il prefisso ha un solo match univoco, lo completa istantaneamente; altrimenti apre un popup interattivo con nome campo, tipo e badge `PK`/`NN`: `Enter` inserisce il campo selezionato, **`Ctrl+A`** inserisce **tutti i campi separati da virgola**, `Esc` chiude.
+- **Scrittura immediata stile Notepad++**: non appena focalizzi `[2] SQL` (con `2` o `Tab`), l'editor è **subito pronto alla scrittura** (`EDIT`), con evidenziazione di keyword SQL, stringhe, numeri e commenti `--`, **auto-indentazione** su `Enter`, **bracket matching** su `(` e `)`, `INS`/`OVR` (`Insert`), barra di stato `Ln X, Col Y` e `*` di modifica. Premi **`Esc`** per passare alla navigazione tra pannelli (`NAV`), oppure usa **`Alt+1..4`** per saltare direttamente a qualsiasi pannello senza uscire dall'editor.
+- **Autocompletamento intelligente con `Ctrl+Space` (Tabelle, Viste e Campi)**:
+  - Dopo `FROM`, `JOIN`, `UPDATE`, `INTO`: suggerisce tutte le **tabelle e viste** del database con conteggio righe.
+  - Dopo `tabella.` o `alias.` (es. `c.` o `customers.`): suggerisce solo i **campi** di quella tabella con tipo e badge `PK`/`NN`.
+  - In tutti gli altri contesti (`SELECT`, `WHERE`, `ORDER BY`, ecc.): suggerisce sia i **campi della tabella attiva** sia tutte le **tabelle/viste**, filtrati dal vivo mentre scrivi (`Enter` inserisce, `Ctrl+A` inserisce tutti i campi, `Esc` chiude).
+- **Risoluzione campi tabella con `Ctrl+L` (+ espansione `*`)**:
+  - Risolve direttamente i campi della tabella corrente (o di quella referenziata in SQL).
+  - **Bonus**: se il cursore si trova su `*` (es. `SELECT *| FROM customers`), `Ctrl+L` espande automaticamente `*` nella lista completa delle colonne (`id, full_name, email, ...`)!
 - **Esecuzione con `Ctrl+Enter`** (e alias `F5` / `Ctrl+J` / `Ctrl+R`):
-  - Se è presente una selezione di testo, esegue **solo la selezione**; altrimenti esegue l'intero buffer.
-  - Le query di lettura (`SELECT`, `WITH`, `PRAGMA`) popolano `[3] Grid` (completamente navigabile) e mostrano il tempo in ms; le query DDL (`CREATE`, `ALTER`, `DROP`) aggiornano automaticamente `[1] Schema`.
+  - Tabula abilita automaticamente `modifyOtherKeys` così che `Ctrl+Enter` venga riconosciuto distintamente da `Enter` nei terminali moderni. Se c'è testo selezionato esegue **solo la selezione**, altrimenti l'intero buffer.
 - **Scorciatoie stile Notepad++**:
-  - **Selezione**: `Shift+Frecce`, `Shift+Home`/`End`, `Ctrl+Spazio` (ancora manuale), `Ctrl+A` (Seleziona tutto).
+  - **Selezione**: `Shift+Frecce`, `Shift+Home`/`End`, `F8` (ancora manuale), `Ctrl+A` (Seleziona tutto).
   - **Appunti**: `Ctrl+C` (Copia), `Ctrl+X` (Taglia), `Ctrl+V` (Incolla).
   - **Undo / Redo editor**: `Ctrl+Z` / `Ctrl+Y`.
-  - **Righe e blocchi**: `Ctrl+D` (Duplica riga o selezione), `Ctrl+K` (Elimina riga), `Alt+Su`/`Giù` (Sposta riga su/giù), `Ctrl+/` (Commenta/decommenta `-- `), `Tab`/`Shift-Tab` (Indenta/deindenta anche su selezioni multi-riga), `Ctrl+Sinistra`/`Destra` (Salto per parola).
-  - **Cerca, Sostituisci e File**: `Ctrl+F` (Trova con evidenziazione di tutti i match), `F3` (Trova successivo), `Ctrl+H` / `F4` (Trova e Sostituisci tutto), `Ctrl+G` (Vai alla riga), `Ctrl+S` (Salva su `.sql`), `Ctrl+O` (Apri `.sql`).
+  - **Righe, testo e blocchi**: `Ctrl+D` (Duplica riga/selezione), `Ctrl+K` (Elimina riga), `Alt+Su`/`Giù` (Sposta riga), `Ctrl+U`/`Alt+U` (minuscolo/MAIUSCOLO), `Ctrl+/` (Commenta/decommenta `-- `), `Tab`/`Shift-Tab` (Indenta/deindenta anche multi-riga), `Ctrl+Sinistra`/`Destra` (Salto per parola).
+  - **Cerca, Sostituisci, Tab e File**: `Ctrl+F` (Trova), `F3` (Trova successivo), `Ctrl+H`/`F4` (Trova e Sostituisci tutto), `Ctrl+G` (Vai alla riga), `Ctrl+S`/`Ctrl+O` (Salva/Apri `.sql`), `Ctrl+N`/`Ctrl+W` (Nuovo/Chiudi tab), `Alt+Sinistra`/`Destra` (Cambia tab), `Alt+P`/`Alt+N` (Cronologia query).
 
 ### `[3]` Data Grid (Griglia Dati, Risultati Query e Staging)
 

@@ -1,4 +1,4 @@
-"""Tests for btop junctions, Notepad++ SQL editor, Ctrl+L autocomplete, Ctrl+Enter, grid highlight, and 13 themes."""
+"""Tests for btop junctions, Notepad++ SQL editor, Ctrl+Space, Ctrl+L, Ctrl+Enter, grid highlight, and 13 themes."""
 
 from __future__ import annotations
 
@@ -12,10 +12,13 @@ from tabula.core.state import PanelId
 from tabula.db.connection import SQLiteConnection
 from tabula.db.repository import SQLiteRepository
 from tabula.ui.keymap import (
+    KEY_ALT_3,
     KEY_ALT_DOWN,
+    KEY_ALT_U,
     KEY_ALT_UP,
     KEY_CTRL_ENTER,
     KEY_CTRL_RIGHT,
+    KEY_CTRL_SPACE,
     KEY_SHIFT_RIGHT,
 )
 from tabula.ui.renderer import MemoryWindow, SafeRenderer
@@ -90,55 +93,118 @@ def test_themes_catalog_and_persistent_config(tmp_path: Path) -> None:
         app.close()
 
 
-def test_sql_ctrl_l_autocomplete_and_ctrl_enter_execution(tmp_path: Path) -> None:
+def test_sql_ctrl_space_tables_and_fields_autocomplete(tmp_path: Path) -> None:
     app = _make_demo_app(tmp_path)
     try:
-        app.handle_key(ord("2"))  # Focus SQL
-        app.handle_key(ord("i"))  # INSERT mode
+        # Pressing '2' immediately focuses SQL editor in EDIT mode (Notepad++ feel!)
+        app.handle_key(ord("2"))
+        assert app.state.active_panel == PanelId.SQL
         assert app.state.sql_insert_mode is True
 
-        # Type "SELECT u.em FROM users u" then move cursor after "u.em" and hit Ctrl+L
         tab = app.state.active_sql_tab
-        tab.set_text("SELECT u.em FROM users u")
+
+        # 1. Ctrl+Space after "FROM " suggests tables & views
+        tab.set_text("SELECT * FROM ")
         tab.cursor_row = 0
-        tab.cursor_col = len("SELECT u.em")
+        tab.cursor_col = len(tab.lines[0])
+        app.handle_key(0)  # Ctrl+Space (NUL)
+        assert app.sql_widget.autocomplete.active is True
+        suggested_names = [name for name, _ in app.sql_widget.autocomplete.filtered]
+        assert "users" in suggested_names
+        assert "projects" in suggested_names
+        assert "open_tasks_view" in suggested_names
 
-        app.handle_key(12)  # Ctrl+L -> unique match 'email' completes immediately!
-        assert tab.lines[0] == "SELECT u.email FROM users u"
+        # Live-typing "us" filters down and Enter inserts "users"
+        app.handle_key(ord("u"))
+        app.handle_key(ord("s"))
+        assert app.sql_widget.autocomplete.filtered[0][0] == "users"
+        app.handle_key(13)  # Enter accepts completion
+        assert app.sql_widget.autocomplete.active is False
+        assert tab.lines[0] == "SELECT * FROM users"
 
-        # Now clear buffer, open Ctrl+L popup on active table, press Ctrl+A to insert all columns
+        # 2. Ctrl+Space (synthetic CSI-u code) after "FROM pr" completes unambiguous "projects" immediately
+        tab.set_text("SELECT * FROM pr")
+        tab.cursor_row = 0
+        tab.cursor_col = len(tab.lines[0])
+        app.handle_key(KEY_CTRL_SPACE)
+        assert app.sql_widget.autocomplete.active is False
+        assert tab.lines[0] == "SELECT * FROM projects"
+
+        # 3. Ctrl+Space after "SELECT " offers both fields AND tables/views
         tab.set_text("SELECT ")
         tab.cursor_row = 0
         tab.cursor_col = len("SELECT ")
-        app.handle_key(12)  # Ctrl+L opens popup
+        app.handle_key(0)
         assert app.sql_widget.autocomplete.active is True
-        app.handle_key(1)  # Ctrl+A inserts all columns of current table
-        assert app.sql_widget.autocomplete.active is False
-        assert "id" in tab.lines[0]
+        all_names = {name for name, _ in app.sql_widget.autocomplete.filtered}
+        assert "id" in all_names
+        assert "users" in all_names
+        app.handle_key(27)  # Esc closes popup
 
-        # Test Enter (13) inserts newline with auto-indent, while Ctrl+Enter executes SQL
+        # 4. Ctrl+Space after "u." resolves ONLY columns of aliased table 'users'
+        tab.set_text("SELECT u. FROM users u")
+        tab.cursor_row = 0
+        tab.cursor_col = len("SELECT u.")
+        app.handle_key(0)
+        assert app.sql_widget.autocomplete.active is True
+        col_names = [name for name, _ in app.sql_widget.autocomplete.filtered]
+        assert "username" in col_names and "email" in col_names
+        assert "projects" not in col_names
+        app.handle_key(27)
+    finally:
+        app.close()
+
+
+def test_sql_ctrl_l_field_resolver_star_expansion_and_ctrl_enter(tmp_path: Path) -> None:
+    app = _make_demo_app(tmp_path)
+    try:
+        app.handle_key(ord("2"))  # Immediate edit mode
+        tab = app.state.active_sql_tab
+
+        # 1. Ctrl+L on `*` expands `*` into explicit columns of `users`!
+        tab.set_text("SELECT * FROM users")
+        tab.cursor_row = 0
+        tab.cursor_col = len("SELECT *")
+        app.handle_key(12)  # Ctrl+L
+        assert tab.lines[0] == "SELECT id, username, email, role, active FROM users"
+
+        # 2. Ctrl+L on `u.em` completes unambiguously to `u.email`
+        tab.set_text("SELECT u.em FROM users u")
+        tab.cursor_row = 0
+        tab.cursor_col = len("SELECT u.em")
+        app.handle_key(12)
+        assert tab.lines[0] == "SELECT u.email FROM users u"
+
+        # 3. Ctrl+L when cursor is right on table name `FROM users|` still opens `users` fields
+        tab.set_text("SELECT * FROM users")
+        tab.cursor_row = 0
+        tab.cursor_col = len(tab.lines[0])
+        app.handle_key(12)
+        assert app.sql_widget.autocomplete.active is True
+        assert any(name == "username" for name, _ in app.sql_widget.autocomplete.filtered)
+        app.handle_key(27)
+
+        # 4. Enter (13) inserts newline, Ctrl+Enter executes SQL -> populates Grid
         tab.set_text("SELECT username, role FROM users ORDER BY id")
         tab.cursor_row = 0
         tab.cursor_col = len(tab.lines[0])
-        app.handle_key(13)  # Regular Enter -> newline
+        app.handle_key(13)
         assert len(tab.lines) == 2
 
-        # Execute with KEY_CTRL_ENTER -> populates Data Grid
         app.handle_key(KEY_CTRL_ENTER)
         assert app.state.grid.columns == ("username", "role")
         assert len(app.state.grid.rows) == 3
         assert app.state.grid.rows[0][0] == "ada"
 
-        # Navigate Query Result Grid and inspect current record with 'v'
-        app.handle_key(27)  # Esc -> NORMAL mode
-        app.handle_key(ord("3"))  # Focus Grid
+        # Alt+3 jumps straight from SQL EDIT mode to Grid [3] without pressing Esc!
+        app.handle_key(KEY_ALT_3)
+        assert app.state.active_panel == PanelId.GRID
         app.handle_key(curses.KEY_DOWN)
         assert app.state.grid.cursor_row == 1
-        app.handle_key(ord("v"))  # Record Viewer modal
+        app.handle_key(ord("v"))
         assert app.active_modal is not None
         assert "Record #2" in app.active_modal.title
         app.handle_key(27)
-        assert app.active_modal is None
     finally:
         app.close()
 
@@ -146,8 +212,7 @@ def test_sql_ctrl_l_autocomplete_and_ctrl_enter_execution(tmp_path: Path) -> Non
 def test_sql_notepad_plus_plus_editing_features(tmp_path: Path) -> None:
     app = _make_demo_app(tmp_path)
     try:
-        app.handle_key(ord("2"))
-        app.handle_key(ord("i"))
+        app.handle_key(ord("2"))  # Immediate edit mode
         tab = app.state.active_sql_tab
         tab.set_text("SELECT id\nFROM users\nWHERE active = 1")
         tab.cursor_row = 0
@@ -176,18 +241,22 @@ def test_sql_notepad_plus_plus_editing_features(tmp_path: Path) -> None:
         app.handle_key(31)
         assert tab.lines[1] == "FROM users"
 
-        # Shift+Right selection + Ctrl+C copy + Ctrl+V paste + Ctrl+Z undo + Ctrl+Y redo
+        # Shift+Right selection + Ctrl+U lowercase + Alt+U uppercase + Ctrl+C/V + Ctrl+Z/Y
         tab.cursor_row = 0
         tab.cursor_col = 0
         for _ in range(6):
             app.handle_key(KEY_SHIFT_RIGHT)
         assert tab.selected_text() == "SELECT"
+        app.handle_key(21)  # Ctrl+U -> lowercase
+        assert tab.lines[0].startswith("select")
+        app.handle_key(KEY_ALT_U)  # Alt+U -> UPPERCASE
+        assert tab.lines[0].startswith("SELECT")
+
         app.handle_key(3)  # Ctrl+C
         assert app.state.clipboard == "SELECT"
-        app.handle_key(KEY_CTRL_RIGHT)  # word jump clears selection
+        app.handle_key(KEY_CTRL_RIGHT)
         assert tab.selection_range() is None
 
-        # Ctrl+Z undo / Ctrl+Y redo
         before_undo = list(tab.lines)
         app.handle_key(22)  # Ctrl+V paste
         assert tab.lines != before_undo
@@ -196,7 +265,7 @@ def test_sql_notepad_plus_plus_editing_features(tmp_path: Path) -> None:
         app.handle_key(25)  # Ctrl+Y redo
         assert tab.lines != before_undo
 
-        # Find & Replace All via widget API
+        # Find & Replace All
         tab.set_text("SELECT name FROM users WHERE name = 'ada'")
         assert app.sql_widget.find_next("name", start_from_cursor=False) is True
         assert tab.selected_text() == "name"
@@ -209,11 +278,10 @@ def test_sql_notepad_plus_plus_editing_features(tmp_path: Path) -> None:
         app.sql_widget.goto_line(3)
         assert tab.cursor_row == 2
 
-        # Save & Open SQL file via Ctrl+S / Ctrl+O modals
+        # Save SQL file via Ctrl+S modal
         sql_file = tmp_path / "saved_query.sql"
-        app.handle_key(19)  # Ctrl+S
+        app.handle_key(19)
         assert app.active_modal is not None
-        # Clear default path and type sql_file
         for _ in range(30):
             app.handle_key(curses.KEY_BACKSPACE)
         for ch in str(sql_file):

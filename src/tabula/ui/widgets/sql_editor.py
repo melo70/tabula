@@ -1,4 +1,4 @@
-"""Notepad++-inspired multi-tab SQL editor with Ctrl+L field autocomplete, clipboard, selection, undo/redo, and search."""
+"""Notepad++-inspired multi-tab SQL editor with Ctrl+Space smart autocomplete and Ctrl+L field resolver."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from tabula.core.state import PanelId, SqlTabState, StateStore
 from tabula.db.introspection import TableDetails
 from tabula.ui.keymap import (
     KEY_ALT_DOWN,
+    KEY_ALT_U,
     KEY_ALT_UP,
     KEY_CTRL_END,
     KEY_CTRL_HOME,
@@ -105,24 +106,31 @@ _TABLE_REF_RE = re.compile(
     r"(?:\s+(?:AS\s+)?([A-Za-z_][A-Za-z0-9_]*))?",
     re.IGNORECASE,
 )
+_TABLE_CONTEXT_RE = re.compile(
+    r"(?:\b(?:FROM|JOIN|UPDATE|INTO|TABLE)\s*|\bPRAGMA\s+table_info\s*\(\s*)$",
+    re.IGNORECASE,
+)
 
 
 @dataclass
 class AutocompletePopup:
-    """Floating inline field-completion popup triggered by Ctrl+L."""
+    """Floating inline completion popup triggered by Ctrl+Space (tables/fields) or Ctrl+L (fields)."""
 
     active: bool = False
+    header_title: str = "Complete"
     table_name: str = ""
     start_col: int = 0
     prefix: str = ""
-    all_items: list[tuple[str, str]] = field(default_factory=list)  # (col_name, type_meta)
+    all_items: list[tuple[str, str]] = field(default_factory=list)  # (insert_text, meta_label)
     filtered: list[tuple[str, str]] = field(default_factory=list)
     selected_idx: int = 0
+    column_names: list[str] = field(default_factory=list)
 
     def close(self) -> None:
         self.active = False
         self.all_items.clear()
         self.filtered.clear()
+        self.column_names.clear()
         self.selected_idx = 0
 
     def apply_filter(self, prefix: str) -> None:
@@ -148,7 +156,7 @@ TableDetailsLookup = Callable[[str], TableDetails | None]
 
 
 class SqlEditorWidget(Panel):
-    """Multi-tab Notepad++-style SQL editor with inline Ctrl+L column completion."""
+    """Multi-tab Notepad++-style SQL editor with Ctrl+Space & Ctrl+L completion."""
 
     def __init__(self, state: StateStore) -> None:
         super().__init__(PanelId.SQL, state)
@@ -160,35 +168,212 @@ class SqlEditorWidget(Panel):
 
     def right_badge(self) -> str:
         tab = self._state.active_sql_tab
-        mode = "OVR" if (self._state.sql_insert_mode and tab.overwrite_mode) else (
-            "INS" if self._state.sql_insert_mode else "NORMAL"
+        mode = (
+            "OVR"
+            if (self._state.sql_insert_mode and tab.overwrite_mode)
+            else ("EDIT" if self._state.sql_insert_mode else "NAV")
         )
         dirty = "*" if tab.dirty else ""
         return f"{mode}{dirty} ({self._state.active_sql_tab_index + 1}/{len(self._state.sql_tabs)})"
 
-    # --- Ctrl+L Field Resolution & Autocomplete ---
+    # --- Ctrl+Space Smart Autocomplete (Tables, Views & Columns) ---
 
-    def trigger_autocomplete(self, lookup_table: TableDetailsLookup) -> str:
-        """Resolve fields of the current SQL/selected table and open or apply completion."""
+    def trigger_smart_autocomplete(self, lookup_table: TableDetailsLookup) -> str:
+        """Context-aware Ctrl+Space completion for tables, views, and table columns."""
         tab = self._state.active_sql_tab
         self._clamp_cursor(tab)
 
         line = tab.lines[tab.cursor_row]
         prefix_start, alias, prefix = self._extract_word_before_cursor(line, tab.cursor_col)
-        target_table = self._infer_target_table(tab.text, alias)
+        text_before_word = self._text_before_position(tab.lines, tab.cursor_row, prefix_start)
 
-        details: TableDetails | None = None
-        if target_table is not None:
-            details = lookup_table(target_table)
-        if details is None and self._state.selected_table_details is not None:
-            details = self._state.selected_table_details
-        if details is None and self._state.grid.source_table is not None:
-            details = lookup_table(self._state.grid.source_table)
+        # Case 1: Qualified dot access (e.g. `c.em` or `customers.`) -> ONLY that table's columns
+        if alias is not None:
+            return self._open_columns_completion(
+                lookup_table,
+                alias=alias,
+                prefix_start=prefix_start,
+                prefix=prefix,
+                include_tables=False,
+            )
 
-        if details is None or not details.columns:
+        # Case 2: Table clause context (`FROM `, `JOIN `, `UPDATE `, `INTO `) -> Tables & Views
+        if _TABLE_CONTEXT_RE.search(text_before_word):
+            table_items = self._build_table_items()
+            if not table_items:
+                self.autocomplete.close()
+                return "No tables or views in schema for Ctrl+Space completion."
+            return self._present_completion(
+                header="Tables & Views",
+                table_name="",
+                prefix_start=prefix_start,
+                prefix=prefix,
+                items=table_items,
+                column_names=[],
+            )
+
+        # Case 3: General SQL context -> Columns of active/referenced table(s) + Tables & Views
+        return self._open_columns_completion(
+            lookup_table,
+            alias=None,
+            prefix_start=prefix_start,
+            prefix=prefix,
+            include_tables=True,
+        )
+
+    # --- Ctrl+L Current Table Field Resolver (+ `*` expansion) ---
+
+    def trigger_field_autocomplete(self, lookup_table: TableDetailsLookup) -> str:
+        """Resolve fields of the current table (Ctrl+L). Also expands `*` under cursor."""
+        tab = self._state.active_sql_tab
+        self._clamp_cursor(tab)
+
+        line = tab.lines[tab.cursor_row]
+
+        # Bonus: if cursor is on or right after `*`, expand `*` into explicit table column list!
+        star_pos: int | None = None
+        if tab.cursor_col > 0 and line[tab.cursor_col - 1] == "*":
+            star_pos = tab.cursor_col - 1
+        elif tab.cursor_col < len(line) and line[tab.cursor_col] == "*":
+            star_pos = tab.cursor_col
+
+        if star_pos is not None:
+            details = self._resolve_primary_table(lookup_table, tab.text, alias=None)
+            if details is not None and details.columns:
+                col_list = ", ".join(c.name for c in details.columns)
+                tab.push_undo()
+                tab.lines[tab.cursor_row] = line[:star_pos] + col_list + line[star_pos + 1 :]
+                tab.cursor_col = star_pos + len(col_list)
+                tab.clear_selection()
+                tab.dirty = True
+                self.autocomplete.close()
+                return f"Expanded * to {len(details.columns)} fields of '{details.name}'."
+
+        prefix_start, alias, prefix = self._extract_word_before_cursor(line, tab.cursor_col)
+
+        # If cursor is sitting directly on a known table name (e.g. `FROM customers|`),
+        # resolve that table's fields without filtering by the table name itself.
+        known_tables = {
+            obj.name.lower(): obj.name
+            for obj in (*self._state.schema_tree.tables, *self._state.schema_tree.views)
+        }
+        if alias is None and prefix.lower() in known_tables:
+            explicit_tbl = known_tables[prefix.lower()]
+            details = lookup_table(explicit_tbl)
+            if details is not None and details.columns:
+                col_items = self._format_column_items(details)
+                col_names = [c.name for c in details.columns]
+                return self._present_completion(
+                    header=f"Fields: {details.name}",
+                    table_name=details.name,
+                    prefix_start=tab.cursor_col,
+                    prefix="",
+                    items=col_items,
+                    column_names=col_names,
+                )
+
+        return self._open_columns_completion(
+            lookup_table,
+            alias=alias,
+            prefix_start=prefix_start,
+            prefix=prefix,
+            include_tables=False,
+        )
+
+    # Backward-compatible alias used by older callers/tests
+    def trigger_autocomplete(self, lookup_table: TableDetailsLookup) -> str:
+        return self.trigger_field_autocomplete(lookup_table)
+
+    def _open_columns_completion(
+        self,
+        lookup_table: TableDetailsLookup,
+        *,
+        alias: str | None,
+        prefix_start: int,
+        prefix: str,
+        include_tables: bool,
+    ) -> str:
+        tab = self._state.active_sql_tab
+        details = self._resolve_primary_table(lookup_table, tab.text, alias=alias)
+
+        items: list[tuple[str, str]] = []
+        col_names: list[str] = []
+        header = "Complete"
+        tbl_name = ""
+
+        if details is not None and details.columns:
+            tbl_name = details.name
+            header = f"Fields & Tables ({details.name})" if include_tables else f"Fields: {details.name}"
+            col_items = self._format_column_items(details)
+            items.extend(col_items)
+            col_names = [c.name for c in details.columns]
+        elif include_tables:
+            header = "Tables & Views"
+
+        if include_tables:
+            existing = {name.lower() for name, _ in items}
+            for t_name, t_meta in self._build_table_items():
+                if t_name.lower() not in existing:
+                    items.append((t_name, t_meta))
+
+        if not items:
             self.autocomplete.close()
-            return "No active table found for Ctrl+L field completion."
+            return "No active table or schema objects found for completion."
 
+        return self._present_completion(
+            header=header,
+            table_name=tbl_name,
+            prefix_start=prefix_start,
+            prefix=prefix,
+            items=items,
+            column_names=col_names,
+        )
+
+    def _present_completion(
+        self,
+        *,
+        header: str,
+        table_name: str,
+        prefix_start: int,
+        prefix: str,
+        items: list[tuple[str, str]],
+        column_names: list[str],
+    ) -> str:
+        self.autocomplete.header_title = header
+        self.autocomplete.table_name = table_name
+        self.autocomplete.start_col = prefix_start
+        self.autocomplete.all_items = list(items)
+        self.autocomplete.column_names = list(column_names)
+        self.autocomplete.apply_filter(prefix)
+
+        if not self.autocomplete.filtered:
+            self.autocomplete.close()
+            return f"No completions matching '{prefix}'."
+
+        # Single unambiguous match for a non-empty typed prefix -> insert immediately
+        if prefix and len(self.autocomplete.filtered) == 1:
+            chosen = self.autocomplete.filtered[0][0]
+            self._apply_completion_text(chosen)
+            self.autocomplete.close()
+            return f"Completed '{chosen}'."
+
+        self.autocomplete.active = True
+        self._state.sql_insert_mode = True
+        all_hint = ", Ctrl+A=all fields" if column_names else ""
+        return f"{header}: Enter=insert{all_hint}, Esc=cancel."
+
+    def _build_table_items(self) -> list[tuple[str, str]]:
+        items: list[tuple[str, str]] = []
+        for tbl in self._state.schema_tree.tables:
+            cnt = f" ({tbl.row_count}r)" if tbl.row_count is not None else ""
+            items.append((tbl.name, f"TABLE{cnt}"))
+        for view in self._state.schema_tree.views:
+            cnt = f" ({view.row_count}r)" if view.row_count is not None else ""
+            items.append((view.name, f"VIEW{cnt}"))
+        return items
+
+    @staticmethod
+    def _format_column_items(details: TableDetails) -> list[tuple[str, str]]:
         items: list[tuple[str, str]] = []
         for col in details.columns:
             meta = col.col_type or "ANY"
@@ -197,29 +382,29 @@ class SqlEditorWidget(Panel):
             elif col.notnull:
                 meta = f"{meta} NN"
             items.append((col.name, meta))
+        return items
 
-        self.autocomplete.table_name = details.name
-        self.autocomplete.start_col = prefix_start
-        self.autocomplete.all_items = items
-        self.autocomplete.apply_filter(prefix)
-
-        if not self.autocomplete.filtered:
-            self.autocomplete.close()
-            return f"No fields matching '{prefix}' in table '{details.name}'."
-
-        # If the user already typed a prefix and there is a single unambiguous match, insert immediately
-        if prefix and len(self.autocomplete.filtered) == 1:
-            col_name = self.autocomplete.filtered[0][0]
-            self._apply_completion_text(col_name)
-            self.autocomplete.close()
-            return f"Completed field '{col_name}' from '{details.name}'."
-
-        self.autocomplete.active = True
-        self._state.sql_insert_mode = True
-        return f"Fields of '{details.name}': Enter=insert, Ctrl+A=all, Esc=cancel."
+    def _resolve_primary_table(
+        self,
+        lookup_table: TableDetailsLookup,
+        sql_text: str,
+        *,
+        alias: str | None,
+    ) -> TableDetails | None:
+        target = self._infer_target_table(sql_text, alias)
+        if target is not None:
+            details = lookup_table(target)
+            if details is not None:
+                return details
+        if alias is None:
+            if self._state.selected_table_details is not None:
+                return self._state.selected_table_details
+            if self._state.grid.source_table is not None:
+                return lookup_table(self._state.grid.source_table)
+        return None
 
     def handle_autocomplete_key(self, key: int) -> bool:
-        """Handle keystrokes while the Ctrl+L autocomplete popup is visible."""
+        """Handle keystrokes while the autocomplete popup is visible."""
         if not self.autocomplete.active:
             return False
 
@@ -241,17 +426,17 @@ class SqlEditorWidget(Panel):
                 )
             return True
 
-        if key in (13, 10, curses.KEY_ENTER):  # Enter -> accept selected field
+        if key in (13, 10, curses.KEY_ENTER):  # Enter -> accept selected completion
             if self.autocomplete.filtered:
-                col_name = self.autocomplete.filtered[self.autocomplete.selected_idx][0]
-                self._apply_completion_text(col_name)
+                chosen = self.autocomplete.filtered[self.autocomplete.selected_idx][0]
+                self._apply_completion_text(chosen)
             self.autocomplete.close()
             return True
 
         if key == 1:  # Ctrl+A -> insert all columns comma-separated
-            if self.autocomplete.all_items:
-                all_cols = ", ".join(item[0] for item in self.autocomplete.all_items)
-                self._apply_completion_text(all_cols)
+            cols = self.autocomplete.column_names or [item[0] for item in self.autocomplete.all_items]
+            if cols:
+                self._apply_completion_text(", ".join(cols))
             self.autocomplete.close()
             return True
 
@@ -281,7 +466,6 @@ class SqlEditorWidget(Panel):
                 new_prefix = tab.lines[tab.cursor_row][self.autocomplete.start_col : tab.cursor_col]
                 self.autocomplete.apply_filter(new_prefix)
                 return True
-            # Non-identifier character closes popup and types character normally
             self.autocomplete.close()
             return self.handle_insert_key(key)
 
@@ -298,6 +482,11 @@ class SqlEditorWidget(Panel):
         tab.cursor_col = start + len(text)
         tab.clear_selection()
         tab.dirty = True
+
+    @staticmethod
+    def _text_before_position(lines: list[str], row: int, col: int) -> str:
+        parts = lines[:row] + [lines[row][:col]]
+        return "\n".join(parts)
 
     @staticmethod
     def _extract_word_before_cursor(line: str, col: int) -> tuple[int, str | None, str]:
@@ -408,7 +597,7 @@ class SqlEditorWidget(Panel):
     # --- Full Notepad++-style Editing Key Handler ---
 
     def handle_insert_key(self, key: int) -> bool:
-        """Process editing, selection, clipboard, undo/redo, and line operations in INSERT mode."""
+        """Process editing, selection, clipboard, undo/redo, case transform, and line ops."""
         if self.autocomplete.active:
             return self.handle_autocomplete_key(key)
 
@@ -420,12 +609,14 @@ class SqlEditorWidget(Panel):
             tab.overwrite_mode = not tab.overwrite_mode
             return True
 
-        # Ctrl+Space (0): toggle selection anchor manually (works in every terminal)
-        if key == 0:
+        # F8: toggle manual selection anchor (fallback for terminals without Shift+Arrows)
+        if key == curses.KEY_F8:
             if tab.selection_anchor is None:
                 tab.selection_anchor = (tab.cursor_row, tab.cursor_col)
+                self._state.set_status("Selection mark ON (move cursor to select).")
             else:
                 tab.clear_selection()
+                self._state.set_status("Selection cleared.")
             return True
 
         # Ctrl+A: Select All
@@ -481,7 +672,12 @@ class SqlEditorWidget(Panel):
                 self._state.set_status("Editor Redo.")
             return True
 
-        # Ctrl+D: Duplicate selection or current line (Notepad++ signature shortcut!)
+        # Ctrl+U / Alt+U: Lowercase / Uppercase selection (Notepad++ case transform)
+        if key in (21, KEY_ALT_U):
+            self._transform_case(tab, uppercase=(key == KEY_ALT_U))
+            return True
+
+        # Ctrl+D: Duplicate selection or current line (Notepad++ signature shortcut)
         if key == 4:
             tab.push_undo()
             bounds = tab.selection_range()
@@ -606,7 +802,6 @@ class SqlEditorWidget(Panel):
             return True
         if key == curses.KEY_HOME:
             tab.clear_selection()
-            # Smart Home (Notepad++ style): toggle between first non-space char and col 0
             line = tab.lines[tab.cursor_row]
             first_ns = len(line) - len(line.lstrip(" "))
             tab.cursor_col = 0 if tab.cursor_col == first_ns else first_ns
@@ -701,6 +896,37 @@ class SqlEditorWidget(Panel):
         return False
 
     # --- Internal Editing Helpers ---
+
+    def _transform_case(self, tab: SqlTabState, *, uppercase: bool) -> None:
+        bounds = tab.selection_range()
+        if bounds is not None:
+            sel = tab.selected_text()
+            transformed = sel.upper() if uppercase else sel.lower()
+            if transformed == sel:
+                return
+            tab.push_undo()
+            self._delete_selection(tab)
+            start = (tab.cursor_row, tab.cursor_col)
+            self._insert_text_at_cursor(tab, transformed)
+            tab.selection_anchor = start
+            tab.dirty = True
+            return
+        # No selection: transform identifier under cursor
+        line = tab.lines[tab.cursor_row]
+        col = tab.cursor_col
+        s = col
+        while s > 0 and (line[s - 1].isalnum() or line[s - 1] == "_"):
+            s -= 1
+        e = col
+        while e < len(line) and (line[e].isalnum() or line[e] == "_"):
+            e += 1
+        if s < e:
+            word = line[s:e]
+            transformed = word.upper() if uppercase else word.lower()
+            if transformed != word:
+                tab.push_undo()
+                tab.lines[tab.cursor_row] = line[:s] + transformed + line[e:]
+                tab.dirty = True
 
     @staticmethod
     def _move_cursor(tab: SqlTabState, dr: int, dc: int) -> None:
@@ -811,7 +1037,11 @@ class SqlEditorWidget(Panel):
     def _toggle_line_comment(tab: SqlTabState) -> None:
         tab.push_undo()
         bounds = tab.selection_range()
-        r1, r2 = (bounds[0][0], bounds[1][0]) if bounds is not None else (tab.cursor_row, tab.cursor_row)
+        r1, r2 = (
+            (bounds[0][0], bounds[1][0])
+            if bounds is not None
+            else (tab.cursor_row, tab.cursor_row)
+        )
         non_empty = [tab.lines[r] for r in range(r1, r2 + 1) if tab.lines[r].strip()]
         all_commented = bool(non_empty) and all(ln.lstrip().startswith("--") for ln in non_empty)
         for r in range(r1, r2 + 1):
@@ -947,6 +1177,7 @@ class SqlEditorWidget(Panel):
                 f"{line_idx + 1:>3} ",
                 role=ColorRole.TITLE_ACTIVE if (is_cur_line and focused) else ColorRole.MUTED,
                 max_width=gutter_w,
+                bold=is_cur_line and focused,
             )
 
             raw_line = tab.lines[line_idx]
@@ -1021,7 +1252,7 @@ class SqlEditorWidget(Panel):
                         reverse=not self._state.sql_insert_mode,
                     )
 
-        # Render Ctrl+L autocomplete popup inside editor area if active
+        # Render Ctrl+Space / Ctrl+L autocomplete popup inside editor area if active
         if self.autocomplete.active and editor_h >= 3:
             self._render_autocomplete_popup(renderer, editor_y, editor_h, text_x, text_w, tab)
 
@@ -1033,7 +1264,7 @@ class SqlEditorWidget(Panel):
             if tab.last_message:
                 msg = f"{pos_str} │ {tab.last_message}"
             else:
-                msg = f"{pos_str} │ ^Enter/F5:Run  ^L:Fields  ^F:Find  ^H:Repl  ^D:DupLn"
+                msg = f"{pos_str} │ ^Enter/F5:Run  ^Space:Complete  ^L:Fields  ^F:Find  ^H:Repl"
             renderer.put_str(
                 footer_y,
                 inner.x,
@@ -1054,20 +1285,29 @@ class SqlEditorWidget(Panel):
         items = self.autocomplete.filtered
         max_visible = min(max(1, editor_h - 1), max(1, len(items)), 7)
         popup_h = max_visible + 2
-        popup_w = min(max(26, min(42, text_w)), text_w)
+        popup_w = min(max(28, min(46, text_w)), text_w)
 
         cursor_screen_y = editor_y + (tab.cursor_row - tab.scroll_row)
         cursor_screen_x = text_x + max(0, tab.cursor_col - tab.scroll_col)
 
-        py = cursor_screen_y + 1
-        if py + popup_h > editor_y + editor_h:
-            py = max(editor_y, editor_y + editor_h - popup_h)
+        # Prefer placing popup directly below cursor; if tight, place above; else right-aligned
+        space_below = (editor_y + editor_h) - (cursor_screen_y + 1)
+        space_above = cursor_screen_y - editor_y
+        if space_below >= min(3, popup_h):
+            popup_h = min(popup_h, space_below)
+            py = cursor_screen_y + 1
+        elif space_above >= min(3, popup_h):
+            popup_h = min(popup_h, space_above)
+            py = cursor_screen_y - popup_h
+        else:
+            py = editor_y
+            popup_h = min(popup_h, editor_h)
         px = min(cursor_screen_x, max(text_x, text_x + text_w - popup_w))
 
         rect = Rect(y=py, x=px, height=popup_h, width=popup_w)
         inner = renderer.draw_titled_box(
             rect,
-            f"Fields: {self.autocomplete.table_name}",
+            self.autocomplete.header_title,
             focused=True,
             border_role=ColorRole.MODAL_BORDER,
             fill_interior=True,

@@ -230,12 +230,12 @@ class StateStore(Subject):
         return self.sql_tabs[self.active_sql_tab_index]
 
     def set_active_panel(self, panel: PanelId) -> None:
-        """Focus a logical panel, automatically syncing the top-right tab and zoom."""
+        """Focus a logical panel, syncing top-right tab, zoom, and immediate SQL edit mode."""
         self.active_panel = panel
         if panel in (PanelId.SQL, PanelId.INSPECTOR):
             self.top_right_panel = panel
-        if panel != PanelId.SQL:
-            self.sql_insert_mode = False
+        # Focusing [2] SQL immediately enables Notepad++-style typing (Esc exits to NAV mode)
+        self.sql_insert_mode = panel == PanelId.SQL
         if self.zoomed_panel is not None:
             self.zoomed_panel = panel
         self.notify(PanelFocusEvent(panel_id=panel.value, zoomed=self.zoomed_panel is not None))

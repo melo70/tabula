@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import curses
 import os
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
@@ -31,7 +32,7 @@ from tabula.patterns.command import (
 )
 from tabula.patterns.factory import ModalFactory, PanelFactory
 from tabula.patterns.strategy import ExportStrategyRegistry
-from tabula.ui.keymap import ESCAPE_SEQUENCE_MAP, Action, KeyMap
+from tabula.ui.keymap import ESCAPE_SEQUENCE_MAP, Action, KeyMap, normalize_curses_key
 from tabula.ui.layout import LayoutEngine
 from tabula.ui.renderer import SafeRenderer
 from tabula.ui.theme import ColorRole, Theme, list_themes
@@ -319,18 +320,31 @@ class TabulaApp:
             if self.sql_widget.handle_autocomplete_key(key):
                 return
 
-        # SQL editor insert mode
+        # SQL editor edit mode (direct Notepad++-style typing + shortcuts)
         if self.state.active_panel == PanelId.SQL and self.state.sql_insert_mode:
             action = self.keymap.resolve(key, PanelId.SQL, sql_insert_mode=True)
             if action == Action.EXIT_EDIT_MODE:
                 self.state.sql_insert_mode = False
-                self.state.set_status("SQL Editor: NORMAL mode.")
+                self.state.set_status("SQL Editor: NAV mode (1-4:Panels, e/i:Edit, q:Quit).")
+                return
+            if action in (
+                Action.FOCUS_SCHEMA,
+                Action.FOCUS_SQL,
+                Action.FOCUS_GRID,
+                Action.FOCUS_INSPECTOR,
+                Action.HELP,
+                Action.QUIT,
+            ):
+                self._dispatch_action(action)
                 return
             if action == Action.EXECUTE_SQL:
                 self._execute_active_sql()
                 return
-            if action == Action.SQL_AUTOCOMPLETE:
-                self._trigger_sql_autocomplete()
+            if action == Action.SQL_AUTOCOMPLETE_SMART:
+                self._trigger_sql_smart_autocomplete()
+                return
+            if action == Action.SQL_AUTOCOMPLETE_FIELDS:
+                self._trigger_sql_field_autocomplete()
                 return
             if action == Action.SQL_FIND:
                 self._open_sql_find()
@@ -358,8 +372,17 @@ class TabulaApp:
                 self.state.close_active_sql_tab()
                 self.state.set_status("Closed SQL tab.")
                 return
-            if action == Action.QUIT:
-                self._request_quit()
+            if action == Action.PREV_TAB:
+                self.state.switch_sql_tab(-1)
+                return
+            if action == Action.NEXT_TAB:
+                self.state.switch_sql_tab(1)
+                return
+            if action == Action.HISTORY_PREV:
+                self.sql_widget.load_history(-1)
+                return
+            if action == Action.HISTORY_NEXT:
+                self.sql_widget.load_history(1)
                 return
             self.sql_widget.handle_insert_key(key)
             return
@@ -522,9 +545,13 @@ class TabulaApp:
     def _handle_sql_normal_action(self, action: Action) -> None:
         if action in (Action.ENTER_EDIT_MODE, Action.ACTIVATE):
             self.state.sql_insert_mode = True
-            self.state.set_status("SQL Editor: INSERT mode (Ctrl+Enter:Run, Ctrl+L:Fields, Esc:Normal).")
-        elif action == Action.SQL_AUTOCOMPLETE:
-            self._trigger_sql_autocomplete()
+            self.state.set_status(
+                "SQL Editor: EDIT mode (Ctrl+Enter:Run, Ctrl+Space:Complete, Ctrl+L:Fields, Esc:Nav)."
+            )
+        elif action == Action.SQL_AUTOCOMPLETE_SMART:
+            self._trigger_sql_smart_autocomplete()
+        elif action == Action.SQL_AUTOCOMPLETE_FIELDS:
+            self._trigger_sql_field_autocomplete()
         elif action == Action.SQL_FIND:
             self._open_sql_find()
         elif action == Action.SQL_FIND_NEXT:
@@ -576,8 +603,12 @@ class TabulaApp:
 
     # --- SQL Editor Notepad++ Actions ---
 
-    def _trigger_sql_autocomplete(self) -> None:
-        msg = self.sql_widget.trigger_autocomplete(self._lookup_table_details)
+    def _trigger_sql_smart_autocomplete(self) -> None:
+        msg = self.sql_widget.trigger_smart_autocomplete(self._lookup_table_details)
+        self.state.set_status(msg)
+
+    def _trigger_sql_field_autocomplete(self) -> None:
+        msg = self.sql_widget.trigger_field_autocomplete(self._lookup_table_details)
         self.state.set_status(msg)
 
     def _open_sql_find(self) -> None:
@@ -1002,12 +1033,15 @@ class TabulaApp:
 
     @staticmethod
     def _read_key(stdscr: curses.window) -> int:
-        """Read a key, decoding extended ANSI sequences (Ctrl+Enter, Shift/Ctrl/Alt+Arrows)."""
+        """Read a key, decoding terminfo keynames and ANSI sequences (Ctrl+Enter, Ctrl+Space, Alt/Shift/Ctrl)."""
         key = stdscr.getch()
+        if key == -1:
+            return -1
         if key != 27:
-            return key
+            return normalize_curses_key(key)
 
-        stdscr.nodelay(True)
+        # Short 15ms timeout avoids splitting multi-byte CSI-u/modifyOtherKeys sequences
+        stdscr.timeout(15)
         try:
             seq_chars: list[str] = []
             for _ in range(16):
@@ -1022,11 +1056,22 @@ class TabulaApp:
                     if nxt in (ord("~"), ord("u")) or (len(seq_chars) >= 2 and chr(nxt).isalpha()):
                         break
         finally:
-            stdscr.nodelay(False)
+            stdscr.timeout(-1)
 
         if not seq_chars:
             return 27  # Plain ESC key
         return ESCAPE_SEQUENCE_MAP.get("".join(seq_chars), 27)
+
+    @staticmethod
+    def _set_modify_other_keys(enabled: bool) -> None:
+        """Enable/disable xterm modifyOtherKeys mode 1 so Ctrl+Enter is distinct from Enter."""
+        seq = "\x1b[>4;1m" if enabled else "\x1b[>4;0m"
+        try:
+            if sys.stdout.isatty():
+                sys.stdout.write(seq)
+                sys.stdout.flush()
+        except OSError:
+            pass
 
     def _curses_main(self, stdscr: curses.window) -> None:
         try:
@@ -1040,6 +1085,7 @@ class TabulaApp:
             pass
 
         stdscr.keypad(True)
+        self._set_modify_other_keys(True)
         self.theme.init_curses()
         renderer = SafeRenderer(
             stdscr,
@@ -1057,6 +1103,7 @@ class TabulaApp:
                     continue
                 self.handle_key(key)
         finally:
+            self._set_modify_other_keys(False)
             try:
                 curses.nl()
                 curses.noraw()

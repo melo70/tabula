@@ -1,4 +1,4 @@
-"""Context-aware curses key dispatch, synthetic extended keys, and contextual hints."""
+"""Context-aware curses key dispatch, extended ANSI/terminfo keys, and contextual hints."""
 
 from __future__ import annotations
 
@@ -7,30 +7,45 @@ from enum import Enum, auto
 
 from tabula.core.state import PanelId
 
-# Synthetic key codes (> 0x1000) decoded from extended terminal escape sequences
+# Synthetic key codes (> 0x1000) decoded from extended terminal escape sequences & terminfo
 KEY_CTRL_ENTER = 0x1001
-KEY_CTRL_LEFT = 0x1002
-KEY_CTRL_RIGHT = 0x1003
-KEY_CTRL_UP = 0x1004
-KEY_CTRL_DOWN = 0x1005
-KEY_SHIFT_UP = 0x1006
-KEY_SHIFT_DOWN = 0x1007
-KEY_SHIFT_LEFT = 0x1008
-KEY_SHIFT_RIGHT = 0x1009
-KEY_ALT_UP = 0x100A
-KEY_ALT_DOWN = 0x100B
-KEY_CTRL_HOME = 0x100C
-KEY_CTRL_END = 0x100D
-KEY_SHIFT_HOME = 0x100E
-KEY_SHIFT_END = 0x100F
+KEY_CTRL_SPACE = 0x1002
+KEY_CTRL_LEFT = 0x1003
+KEY_CTRL_RIGHT = 0x1004
+KEY_CTRL_UP = 0x1005
+KEY_CTRL_DOWN = 0x1006
+KEY_SHIFT_UP = 0x1007
+KEY_SHIFT_DOWN = 0x1008
+KEY_SHIFT_LEFT = 0x1009
+KEY_SHIFT_RIGHT = 0x100A
+KEY_ALT_UP = 0x100B
+KEY_ALT_DOWN = 0x100C
+KEY_ALT_LEFT = 0x100D
+KEY_ALT_RIGHT = 0x100E
+KEY_CTRL_HOME = 0x100F
+KEY_CTRL_END = 0x1010
+KEY_SHIFT_HOME = 0x1011
+KEY_SHIFT_END = 0x1012
+KEY_CTRL_PGUP = 0x1013
+KEY_CTRL_PGDN = 0x1014
+KEY_ALT_1 = 0x1015
+KEY_ALT_2 = 0x1016
+KEY_ALT_3 = 0x1017
+KEY_ALT_4 = 0x1018
+KEY_ALT_P = 0x1019
+KEY_ALT_N = 0x101A
+KEY_ALT_U = 0x101B
 
-# Map ANSI CSI/SS3 escape tails (bytes after ESC) to synthetic key codes
+# Map ANSI CSI/SS3/Alt escape tails (bytes after ESC) to synthetic key codes
 ESCAPE_SEQUENCE_MAP: dict[str, int] = {
-    # Ctrl+Enter (xterm modifyOtherKeys, kitty/CSI-u, Ghostty, WezTerm, VSCode)
+    # Ctrl+Enter (xterm modifyOtherKeys, kitty/CSI-u, Ghostty, WezTerm, VSCode, GNOME Terminal)
     "[13;5u": KEY_CTRL_ENTER,
     "[27;5;13~": KEY_CTRL_ENTER,
     "[13;5~": KEY_CTRL_ENTER,
     "OM": KEY_CTRL_ENTER,
+    # Ctrl+Space (CSI-u & modifyOtherKeys)
+    "[32;5u": KEY_CTRL_SPACE,
+    "[27;5;32~": KEY_CTRL_SPACE,
     # Ctrl+Arrows
     "[1;5A": KEY_CTRL_UP,
     "[1;5B": KEY_CTRL_DOWN,
@@ -45,15 +60,61 @@ ESCAPE_SEQUENCE_MAP: dict[str, int] = {
     "[1;2B": KEY_SHIFT_DOWN,
     "[1;2C": KEY_SHIFT_RIGHT,
     "[1;2D": KEY_SHIFT_LEFT,
-    # Alt+Arrows (Move Line Up/Down)
+    # Alt+Arrows (Move Line Up/Down, Switch SQL Tab Left/Right)
     "[1;3A": KEY_ALT_UP,
     "[1;3B": KEY_ALT_DOWN,
+    "[1;3C": KEY_ALT_RIGHT,
+    "[1;3D": KEY_ALT_LEFT,
     # Ctrl+Home / Ctrl+End / Shift+Home / Shift+End
     "[1;5H": KEY_CTRL_HOME,
     "[1;5F": KEY_CTRL_END,
     "[1;2H": KEY_SHIFT_HOME,
     "[1;2F": KEY_SHIFT_END,
+    # Ctrl+PgUp / Ctrl+PgDn (switch tabs)
+    "[5;5~": KEY_CTRL_PGUP,
+    "[6;5~": KEY_CTRL_PGDN,
+    # Alt+1..4 (instant panel switching even from inside SQL edit mode)
+    "1": KEY_ALT_1,
+    "2": KEY_ALT_2,
+    "3": KEY_ALT_3,
+    "4": KEY_ALT_4,
+    # Alt+P / Alt+N (SQL query history from edit mode), Alt+U (uppercase toggle)
+    "p": KEY_ALT_P,
+    "n": KEY_ALT_N,
+    "u": KEY_ALT_U,
 }
+
+# Map ncurses terminfo extended key names (curses.keyname) to synthetic keys
+TERMINFO_KEYNAME_MAP: dict[bytes, int] = {
+    b"kLFT5": KEY_CTRL_LEFT,
+    b"kRIT5": KEY_CTRL_RIGHT,
+    b"kUP5": KEY_CTRL_UP,
+    b"kDN5": KEY_CTRL_DOWN,
+    b"kUP": KEY_SHIFT_UP,
+    b"kDN": KEY_SHIFT_DOWN,
+    b"kLFT": KEY_SHIFT_LEFT,
+    b"kRIT": KEY_SHIFT_RIGHT,
+    b"kUP3": KEY_ALT_UP,
+    b"kDN3": KEY_ALT_DOWN,
+    b"kLFT3": KEY_ALT_LEFT,
+    b"kRIT3": KEY_ALT_RIGHT,
+    b"kHOM5": KEY_CTRL_HOME,
+    b"kEND5": KEY_CTRL_END,
+    b"kPRV5": KEY_CTRL_PGUP,
+    b"kNXT5": KEY_CTRL_PGDN,
+}
+
+
+def normalize_curses_key(key: int) -> int:
+    """Translate high ncurses terminfo keycodes (e.g. ``kRIT5``) to synthetic Tabula keys."""
+    if key > 255:
+        try:
+            name = curses.keyname(key)
+        except (curses.error, ValueError):
+            return key
+        if name in TERMINFO_KEYNAME_MAP:
+            return TERMINFO_KEYNAME_MAP[name]
+    return key
 
 
 class Action(Enum):
@@ -106,7 +167,8 @@ class Action(Enum):
     ENTER_EDIT_MODE = auto()
     EXIT_EDIT_MODE = auto()
     EXECUTE_SQL = auto()
-    SQL_AUTOCOMPLETE = auto()
+    SQL_AUTOCOMPLETE_SMART = auto()   # Ctrl+Space: context-aware tables, views & fields
+    SQL_AUTOCOMPLETE_FIELDS = auto()  # Ctrl+L: resolve fields of current table (and expand *)
     SQL_FIND = auto()
     SQL_FIND_NEXT = auto()
     SQL_REPLACE = auto()
@@ -129,15 +191,28 @@ class KeyMap:
         if key == -1:
             return Action.NOOP
 
-        # SQL editor insert mode intercepts editing keys inside SqlEditorWidget,
-        # while delegating editor-level commands (Ctrl+Enter, Ctrl+L, Find/Replace, Save/Open)
+        # Alt+1..4 always switch panels immediately (even from inside SQL edit mode)
+        alt_panel_map: dict[int, Action] = {
+            KEY_ALT_1: Action.FOCUS_SCHEMA,
+            KEY_ALT_2: Action.FOCUS_SQL,
+            KEY_ALT_3: Action.FOCUS_GRID,
+            KEY_ALT_4: Action.FOCUS_INSPECTOR,
+        }
+        if key in alt_panel_map:
+            return alt_panel_map[key]
+
+        # SQL editor edit mode: Notepad++-style direct editing + command shortcuts
         if panel == PanelId.SQL and sql_insert_mode:
-            if key == 27:  # ESC
+            if key == 27:  # ESC -> switch to panel navigation mode
                 return Action.EXIT_EDIT_MODE
             if key in (KEY_CTRL_ENTER, 10, curses.KEY_F5, 18):  # Ctrl+Enter / Ctrl+J / F5 / Ctrl+R
                 return Action.EXECUTE_SQL
-            if key == 12:  # Ctrl+L -> resolve/autocomplete current table fields
-                return Action.SQL_AUTOCOMPLETE
+            if key in (0, KEY_CTRL_SPACE):  # Ctrl+Space -> smart table/view/field completion
+                return Action.SQL_AUTOCOMPLETE_SMART
+            if key == 12:  # Ctrl+L -> resolve fields of current table (or expand *)
+                return Action.SQL_AUTOCOMPLETE_FIELDS
+            if key == curses.KEY_F1:
+                return Action.HELP
             if key == 6:  # Ctrl+F -> Find
                 return Action.SQL_FIND
             if key == curses.KEY_F3:  # F3 -> Find Next
@@ -154,6 +229,14 @@ class KeyMap:
                 return Action.NEW_TAB
             if key == 23:  # Ctrl+W -> Close tab
                 return Action.CLOSE_TAB
+            if key in (KEY_CTRL_PGUP, KEY_ALT_LEFT):
+                return Action.PREV_TAB
+            if key in (KEY_CTRL_PGDN, KEY_ALT_RIGHT):
+                return Action.NEXT_TAB
+            if key == KEY_ALT_P:
+                return Action.HISTORY_PREV
+            if key == KEY_ALT_N:
+                return Action.HISTORY_NEXT
             if key == 17:  # Ctrl+Q -> Quit
                 return Action.QUIT
             return Action.NOOP
@@ -163,6 +246,7 @@ class KeyMap:
             ord("q"): Action.QUIT,
             17: Action.QUIT,  # Ctrl+Q
             ord("?"): Action.HELP,
+            curses.KEY_F1: Action.HELP,
             ord("T"): Action.OPEN_THEME_PICKER,
             ord("1"): Action.FOCUS_SCHEMA,
             ord("2"): Action.FOCUS_SQL,
@@ -237,14 +321,16 @@ class KeyMap:
             sql_map: dict[int, Action] = {
                 ord("i"): Action.ENTER_EDIT_MODE,
                 ord("e"): Action.ENTER_EDIT_MODE,
-                12: Action.SQL_AUTOCOMPLETE,  # Ctrl+L works in normal mode too
-                6: Action.SQL_FIND,  # Ctrl+F
+                0: Action.SQL_AUTOCOMPLETE_SMART,
+                KEY_CTRL_SPACE: Action.SQL_AUTOCOMPLETE_SMART,
+                12: Action.SQL_AUTOCOMPLETE_FIELDS,
+                6: Action.SQL_FIND,
                 curses.KEY_F3: Action.SQL_FIND_NEXT,
-                8: Action.SQL_REPLACE,  # Ctrl+H
+                8: Action.SQL_REPLACE,
                 curses.KEY_F4: Action.SQL_REPLACE,
-                7: Action.SQL_GOTO_LINE,  # Ctrl+G
-                19: Action.SQL_SAVE_FILE,  # Ctrl+S
-                15: Action.SQL_OPEN_FILE,  # Ctrl+O
+                7: Action.SQL_GOTO_LINE,
+                19: Action.SQL_SAVE_FILE,
+                15: Action.SQL_OPEN_FILE,
                 ord("t"): Action.NEW_TAB,
                 ord("w"): Action.CLOSE_TAB,
                 ord("["): Action.PREV_TAB,
@@ -268,14 +354,14 @@ class KeyMap:
         """Return contextual (key, label) pairs for the bottom status bar."""
         if panel == PanelId.SQL and sql_insert_mode:
             return [
-                ("Esc", "Normal"),
+                ("Esc/Alt+1-4", "Panels"),
                 ("^Enter/F5", "Run"),
+                ("^Space", "Complete"),
                 ("^L", "Fields"),
                 ("^F/^H", "Find/Repl"),
                 ("^C/^X/^V", "Clip"),
                 ("^Z/^Y", "Undo/Redo"),
-                ("^D", "DupLn"),
-                ("^/", "Comment"),
+                ("^D/^K", "Dup/Del"),
                 ("^S/^O", "Save/Open"),
             ]
 
@@ -298,8 +384,9 @@ class KeyMap:
             ]
         if panel == PanelId.SQL:
             return [
-                ("e/i", "Edit"),
+                ("e/i/Enter", "Edit"),
                 ("^Enter/F5", "Run"),
+                ("^Space", "Complete"),
                 ("^L", "Fields"),
                 ("^F/^H", "Find"),
                 ("t/w", "Tab+/-"),

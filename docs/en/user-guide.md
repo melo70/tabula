@@ -134,21 +134,22 @@ Displays all objects discovered from `sqlite_master` grouped into four collapsib
 
 A full-featured multi-tab SQL editor modeled after desktop editors like Notepad++:
 
-- **Two Modes**:
-  - **NORMAL** (default): switch tabs (`[`/`]`), create/close tabs (`t`/`w`), browse query history (`p`/`n`), search (`Ctrl+F`/`Ctrl+H`), or press **`e`** / **`i`** / **`Enter`** to start editing.
-  - **INSERT**: syntax highlighting (keywords, strings, numbers, `--` comments), **auto-indent** on `Enter`, **bracket matching** on `(` / `)`, `INS`/`OVR` toggle (`Insert`), `Ln X, Col Y` status line, and dirty `*` badge. Press **`Esc`** to return to NORMAL.
-- **Field Autocomplete with `Ctrl+L`**:
-  - Resolves columns of the active table (or the table/alias referenced in `FROM`/`JOIN`/`UPDATE`/`INTO`, e.g. `SELECT p.pr` + `Ctrl+L`!).
-  - Completes unambiguous prefixes immediately; otherwise opens an inline popup showing column names, types, and `PK`/`NN` tags (`Enter` inserts selected field, **`Ctrl+A`** inserts **all columns comma-separated**, `Esc` closes).
+- **Immediate Notepad++-Style Editing**: Focusing `[2] SQL` (via `2` or `Tab`) immediately activates `EDIT` mode so you can type right away with syntax highlighting (keywords, strings, numbers, `--` comments), **auto-indent** on `Enter`, **bracket matching** on `(` / `)`, `INS`/`OVR` toggle (`Insert`), `Ln X, Col Y` status line, and dirty `*` badge. Press **`Esc`** for panel navigation (`NAV`), or **`Alt+1..4`** to jump straight to any panel without leaving edit mode.
+- **Smart Autocomplete with `Ctrl+Space` (Tables, Views & Columns)**:
+  - After `FROM`, `JOIN`, `UPDATE`, `INTO`: suggests all **tables & views** with row counts.
+  - After `table.` or `alias.` (e.g. `c.` or `customers.`): suggests only **columns** of that table with types and `PK`/`NN` tags.
+  - Everywhere else (`SELECT`, `WHERE`, `ORDER BY`, etc.): suggests **columns of the active table** plus all **tables & views**, filtered live as you type (`Enter` inserts, `Ctrl+A` inserts all columns, `Esc` dismisses).
+- **Current-Table Field Resolver with `Ctrl+L` (+ `*` Expansion)**:
+  - Resolves fields of the current or SQL-referenced table.
+  - **Bonus**: When the cursor is on `*` (e.g. `SELECT *| FROM customers`), `Ctrl+L` expands `*` directly into the full comma-separated column list (`id, full_name, email, ...`)!
 - **Executing SQL with `Ctrl+Enter`** (aliases: `F5` / `Ctrl+J` / `Ctrl+R`):
-  - Executes the **selected text** if a selection is active, otherwise the entire buffer.
-  - Read queries populate `[3] Grid` (fully navigable); DDL statements automatically refresh `[1] Schema`.
+  - Enables xterm `modifyOtherKeys` automatically so `Ctrl+Enter` is distinct from `Enter` in modern terminals. Executes the **selected text** if active, otherwise the entire buffer.
 - **Notepad++ Editing Shortcuts**:
-  - **Selection**: `Shift+Arrows`, `Shift+Home`/`End`, `Ctrl+Space` (toggle anchor), `Ctrl+A` (Select All).
+  - **Selection**: `Shift+Arrows`, `Shift+Home`/`End`, `F8` (toggle anchor), `Ctrl+A` (Select All).
   - **Clipboard**: `Ctrl+C` (Copy), `Ctrl+X` (Cut), `Ctrl+V` (Paste).
   - **Editor Undo / Redo**: `Ctrl+Z` / `Ctrl+Y`.
-  - **Line Operations**: `Ctrl+D` (Duplicate line/selection), `Ctrl+K` (Delete line), `Alt+Up`/`Down` (Move line up/down), `Ctrl+/` (Toggle `-- ` SQL comment), `Tab`/`Shift-Tab` (Indent/Unindent single or multi-line selection), `Ctrl+Left`/`Right` (Word jump).
-  - **Find, Replace & Files**: `Ctrl+F` (Find with all-match highlights), `F3` (Find Next), `Ctrl+H` / `F4` (Find & Replace All), `Ctrl+G` (Go to Line), `Ctrl+S` (Save `.sql`), `Ctrl+O` (Open `.sql`).
+  - **Lines & Text**: `Ctrl+D` (Duplicate line/selection), `Ctrl+K` (Delete line), `Alt+Up`/`Down` (Move line), `Ctrl+U`/`Alt+U` (lowercase/UPPERCASE), `Ctrl+/` (Toggle `-- ` SQL comment), `Tab`/`Shift-Tab` (Indent/Unindent single or multi-line), `Ctrl+Left`/`Right` (Word jump).
+  - **Find, Replace, Tabs & Files**: `Ctrl+F` (Find), `F3` (Find Next), `Ctrl+H`/`F4` (Find & Replace All), `Ctrl+G` (Go to Line), `Ctrl+S`/`Ctrl+O` (Save/Open `.sql`), `Ctrl+N`/`Ctrl+W` (New/Close tab), `Alt+Left`/`Right` (Switch tabs), `Alt+P`/`Alt+N` (Query history).
 
 ### `[3]` Data Grid (Tables, Query Results & Staging)
 

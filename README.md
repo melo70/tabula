@@ -92,17 +92,18 @@ python3 -m tabula [db_path] [options]
 - `Space` / `h` / `l`: Collapse/expand category
 - `i`: Toggle internal `sqlite_*` tables
 
-### SQL Editor `[2]` (Notepad++ Features)
-- `e` / `i`: Enter `INSERT` editing mode (`Esc` returns to `NORMAL`)
+### SQL Editor `[2]` (Notepad++ Features — directly editable on focus)
+- `Esc` / `Alt+1..4`: Exit to panel navigation / jump directly to panels 1–4
 - `Ctrl+Enter` / `F5` / `Ctrl+J` / `Ctrl+R`: Execute selected SQL or full buffer
-- `Ctrl+L`: Resolve / autocomplete fields of the current table (`Enter` insert, `Ctrl+A` insert all columns)
-- `Shift+Arrows` / `Ctrl+Space` / `Ctrl+A`: Select text / toggle selection anchor / Select All
+- `Ctrl+Space`: Context-aware smart autocomplete for **Tables, Views & Columns** (`FROM ` -> tables/views, `alias.` -> table columns, general -> fields & tables)
+- `Ctrl+L`: Resolve fields of the current table (and expands `*` under cursor into explicit column list; `Ctrl+A` inserts all columns)
+- `Shift+Arrows` / `F8` / `Ctrl+A`: Select text / toggle selection anchor / Select All
 - `Ctrl+C` / `Ctrl+X` / `Ctrl+V`: Copy / Cut / Paste
 - `Ctrl+Z` / `Ctrl+Y`: Editor Undo / Redo
-- `Ctrl+D` / `Ctrl+K` / `Alt+Up`/`Down` / `Ctrl+/`: Duplicate line / Delete line / Move line / Toggle `-- ` comment
+- `Ctrl+D` / `Ctrl+K` / `Alt+Up`/`Down` / `Ctrl+U`/`Alt+U` / `Ctrl+/`: Duplicate / Delete / Move line / Lower/Uppercase / Toggle `-- ` comment
 - `Ctrl+F` / `F3` / `Ctrl+H` / `Ctrl+G`: Find / Find Next / Find & Replace All / Go to Line
 - `Ctrl+S` / `Ctrl+O`: Save / Open `.sql` file
-- `t` / `w` (or `Ctrl+N` / `Ctrl+W` in edit mode): New tab / Close tab; `[` / `]` switch tabs; `p` / `n` query history
+- `Ctrl+N` / `Ctrl+W` / `Alt+Left`/`Right` / `Alt+P`/`N`: New/Close tab, switch tabs, browse query history
 
 ### Data Grid `[3]`
 - `h`/`j`/`k`/`l` or Arrows: Navigate records & cells (entire current record highlighted with `▸`)
