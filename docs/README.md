@@ -15,6 +15,16 @@ Documentazione completa bilingue per **Tabula** — browser SQLite da terminale 
 
 ---
 
+## Sample Database / Database di Esempio
+
+A ready-to-use retail SQLite database (`customers`, `categories`, `products`, `sales`, `sale_items`, views, triggers, indexes) is included in [`examples/sample_store.sqlite`](../examples/sample_store.sqlite) with its generator script [`examples/create_sample_db.py`](../examples/create_sample_db.py):
+
+```bash
+PYTHONPATH=src python3 -m tabula examples/sample_store.sqlite
+```
+
+---
+
 ## Quick Map / Mappa Rapida
 
 ```mermaid

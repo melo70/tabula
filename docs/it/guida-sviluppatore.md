@@ -556,6 +556,7 @@ Uno dei requisiti più importanti del progetto è che **tutta la logica di stagi
 - `tests/test_layout.py`: verifica gli invarianti dello split dashboard, il fallback per terminali piccoli, la modalità zoom e il clipping estremo di `SafeRenderer` tramite `MemoryWindow`.
 - `tests/test_command_undo_redo.py`: verifica stack Undo/Redo multi-step, notifiche Observer, undo del rollback e refresh automatico dello schema su DDL.
 - `tests/test_strategies_and_ui.py`: verifica tutte e quattro le strategie di export ed esegue un intero flusso end-to-end su `TabulaApp` disegnando su `MemoryWindow`.
+- `examples/create_sample_db.py` e `examples/sample_store.sqlite`: fixture retail riproducibile che esercita tutti i casi limite SQLite gestiti da Tabula — viste aggregate (`v_sales_summary`, `v_product_revenue`), vincoli FK (`ON DELETE CASCADE` / `RESTRICT`), vincoli `CHECK`, trigger `AFTER UPDATE` (`trg_products_price_audit`, `trg_sales_status_audit`), paginazione multi-pagina (`sale_items`), tabelle `WITHOUT ROWID` (`app_settings`) e tabelle prive di PK basate su `_rowid_` (`audit_log`) — verificata automaticamente in `tests/test_sample_db.py`.
 
 Comando per eseguire tutta la suite:
 

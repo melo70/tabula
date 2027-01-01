@@ -12,8 +12,9 @@ Welcome to **Tabula**, a fast, zero-dependency SQLite browser and safe staging e
 4. [Working with Each Panel](#4-working-with-each-panel)
 5. [Safe Staging & Commit Preview Workflow](#5-safe-staging--commit-preview-workflow)
 6. [Exporting Data](#6-exporting-data)
-7. [Complete Keybindings Reference](#7-complete-keybindings-reference)
-8. [Troubleshooting](#8-troubleshooting)
+7. [Sample Database (`examples/sample_store.sqlite`)](#7-sample-database-examplessample_storesqlite)
+8. [Complete Keybindings Reference](#8-complete-keybindings-reference)
+9. [Troubleshooting](#9-troubleshooting)
 
 ---
 
@@ -223,7 +224,116 @@ Exported rows reflect the currently visible page **including** staged updates an
 
 ---
 
-## 7. Complete Keybindings Reference
+## 7. Sample Database (`examples/sample_store.sqlite`)
+
+Tabula ships with a ready-to-use fictional retail SQLite database designed so you can immediately explore pagination, `WHERE` filters, safe staging, triggers, views, foreign keys, `WITHOUT ROWID`, and `_rowid_` warnings:
+
+```bash
+# Open the sample database in Tabula
+PYTHONPATH=src python3 -m tabula examples/sample_store.sqlite
+
+# Or explore safely in read-only mode
+PYTHONPATH=src python3 -m tabula examples/sample_store.sqlite --read-only
+
+# Regenerate a clean copy at any time after experimenting
+python3 examples/create_sample_db.py
+```
+
+### Relational Schema (ER Diagram)
+
+```mermaid
+erDiagram
+    categories ||--o{ products : "categorizes"
+    customers ||--o{ sales : "places"
+    sales ||--o{ sale_items : "contains (ON DELETE CASCADE)"
+    products ||--o{ sale_items : "sold in"
+
+    categories {
+        INTEGER id PK
+        TEXT name UK
+        TEXT description
+    }
+    customers {
+        INTEGER id PK
+        TEXT full_name
+        TEXT email UK
+        TEXT city
+        TEXT country
+        TEXT tier
+        INTEGER active
+        TEXT created_at
+    }
+    products {
+        INTEGER id PK
+        INTEGER category_id FK
+        TEXT sku UK
+        TEXT name
+        REAL unit_price
+        INTEGER stock_qty
+        INTEGER active
+    }
+    sales {
+        INTEGER id PK
+        INTEGER customer_id FK
+        TEXT sale_date
+        TEXT status
+        TEXT payment_method
+        REAL total_amount
+        TEXT notes
+    }
+    sale_items {
+        INTEGER id PK
+        INTEGER sale_id FK
+        INTEGER product_id FK
+        INTEGER quantity
+        REAL unit_price
+        REAL discount_pct
+    }
+    app_settings {
+        TEXT setting_key PK
+        TEXT setting_value
+        TEXT updated_at
+    }
+    audit_log {
+        TEXT event_time
+        TEXT entity
+        TEXT action
+        TEXT details
+    }
+```
+
+### What's Inside the Sample Database
+
+| Object | Type | Rows | What It Demonstrates in Tabula |
+|---|---|---|---|
+| `categories` | Table | 6 | Product categories referenced by `products` |
+| `customers` | Table | 18 | Customers with `tier` (`standard`/`silver`/`gold`/`enterprise`) and `CHECK` constraint |
+| `products` | Table | 22 | Product catalog with unique `sku`, prices, stock, and trigger `trg_products_price_audit` |
+| `sales` | Table | 26 | Sales orders with status, payment method, totals, and trigger `trg_sales_status_audit` |
+| `sale_items` | Table | 61 | Sale line items (> 50 rows: great for testing `n`/`p` pagination) |
+| `app_settings` | `WITHOUT ROWID` Table | 5 | Demonstrates `WITHOUT ROWID` detection in `[4] Inspector` |
+| `audit_log` | Table without PK | 4 | Demonstrates `_rowid_`-based editing and the Commit Preview safety warning |
+| `v_sales_summary` | View | 26 | Sales joined with customer, city, and line-item totals (read-only) |
+| `v_product_revenue` | View | 22 | Net revenue and units sold per product and category |
+
+### Hands-On Walkthroughs to Try
+
+1. **Trigger + Staging Flow**: Open `products`, edit a product's `unit_price` (`e`), press `c` to review the `UPDATE`, confirm (`y`), then inspect `audit_log` to see the automatic `PRICE_CHANGE` row inserted by `trg_products_price_audit`.
+2. **Filtering & Sorting**: Open `customers`, press `/` and enter `country = 'Italy' AND tier = 'gold'`, then press `s` on `city` to sort.
+3. **Analytical SQL Query in `[2] SQL`**:
+   ```sql
+   SELECT c.country, COUNT(s.id) AS num_sales, ROUND(SUM(s.total_amount), 2) AS revenue
+   FROM sales s
+   JOIN customers c ON c.id = s.customer_id
+   WHERE s.status != 'cancelled'
+   GROUP BY c.country
+   ORDER BY revenue DESC;
+   ```
+4. **Testing `_rowid_` Warnings**: Stage an edit in `audit_log` and press `c` to observe Tabula's automatic warning for tables lacking an explicit `PRIMARY KEY`.
+
+---
+
+## 8. Complete Keybindings Reference
 
 ### Global Shortcuts (Normal Mode)
 - `1`, `2`, `3`, `4` — Focus Schema / SQL / Grid / Inspector
@@ -246,7 +356,7 @@ Exported rows reflect the currently visible page **including** staged updates an
 
 ---
 
-## 8. Troubleshooting
+## 9. Troubleshooting
 
 - **"Terminal too small" message**: Tabula requires at least `60` columns by `18` rows. Enlarge your terminal window (Tabula reacts automatically to `KEY_RESIZE`) or press `q` to quit.
 - **Garbled box borders over SSH**: Launch with `--ascii` (and optionally `--monochrome`).

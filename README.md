@@ -25,6 +25,15 @@ Run directly from source (no installation required):
 PYTHONPATH=src python3 -m tabula path/to/database.sqlite
 ```
 
+Or open the ready-to-use sample retail database (`customers`, `categories`, `products`, `sales`, `sale_items`, views, triggers, and `WITHOUT ROWID` / `_rowid_` tables):
+
+```bash
+PYTHONPATH=src python3 -m tabula examples/sample_store.sqlite
+
+# Regenerate a clean copy at any time
+python3 examples/create_sample_db.py
+```
+
 Or try the built-in in-memory demo database:
 
 ```bash

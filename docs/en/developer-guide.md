@@ -556,6 +556,7 @@ A key non-functional requirement of Tabula is that **all staging logic, SQL comp
 - `tests/test_layout.py`: Verifies dashboard split invariants, small-terminal fallback, zoom mode, and `SafeRenderer` edge/overflow clipping via `MemoryWindow`.
 - `tests/test_command_undo_redo.py`: Tests multi-step Undo/Redo stacks, Observer notifications, undoable rollbacks, and DDL-triggered schema refresh.
 - `tests/test_strategies_and_ui.py`: Verifies all four export strategies and drives a full headless `TabulaApp` session rendering into `MemoryWindow`.
+- `examples/create_sample_db.py` & `examples/sample_store.sqlite`: Reproducible retail fixture exercising every SQLite edge case Tabula supports—composite joins (`v_sales_summary`, `v_product_revenue`), foreign-key rules (`ON DELETE CASCADE` / `RESTRICT`), `CHECK` constraints, `AFTER UPDATE` triggers (`trg_products_price_audit`, `trg_sales_status_audit`), multi-page grids (`sale_items`), `WITHOUT ROWID` (`app_settings`), and PK-less `_rowid_` tables (`audit_log`)—verified automatically in `tests/test_sample_db.py`.
 
 Run the entire suite with:
 

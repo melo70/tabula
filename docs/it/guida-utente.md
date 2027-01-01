@@ -12,8 +12,9 @@ Benvenuto in **Tabula**, un browser e client SQLite da terminale veloce e a **ze
 4. [Uso dei Singoli Pannelli](#4-uso-dei-singoli-pannelli)
 5. [Editing Sicuro (Staging) e Anteprima SQL di Commit](#5-editing-sicuro-staging-e-anteprima-sql-di-commit)
 6. [Esportazione dei Dati](#6-esportazione-dei-dati)
-7. [Tabella Completa dei Keybindings](#7-tabella-completa-dei-keybindings)
-8. [Risoluzione dei Problemi](#8-risoluzione-dei-problemi)
+7. [Database di Esempio (`examples/sample_store.sqlite`)](#7-database-di-esempio-examplessample_storesqlite)
+8. [Tabella Completa dei Keybindings](#8-tabella-completa-dei-keybindings)
+9. [Risoluzione dei Problemi](#9-risoluzione-dei-problemi)
 
 ---
 
@@ -223,7 +224,116 @@ L'esportazione include gli aggiornamenti e gli inserimenti presenti in staging e
 
 ---
 
-## 7. Tabella Completa dei Keybindings
+## 7. Database di Esempio (`examples/sample_store.sqlite`)
+
+Nel repository è incluso un database SQLite completo e realistico di un piccolo negozio/e-commerce con dati fittizi già popolati, pensato per sperimentare subito ogni funzionalità di Tabula (paginazione, filtri, staging, trigger, viste, foreign key e avvisi `_rowid_`):
+
+```bash
+# Avvia Tabula sul database di esempio
+PYTHONPATH=src python3 -m tabula examples/sample_store.sqlite
+
+# Oppure aprilo in sola lettura per esplorarlo senza modificarlo
+PYTHONPATH=src python3 -m tabula examples/sample_store.sqlite --read-only
+
+# Rigenera da zero il database pulito dopo i tuoi esperimenti
+python3 examples/create_sample_db.py
+```
+
+### Schema Relazionale (Diagramma ER)
+
+```mermaid
+erDiagram
+    categories ||--o{ products : "classifica"
+    customers ||--o{ sales : "effettua"
+    sales ||--o{ sale_items : "contiene (ON DELETE CASCADE)"
+    products ||--o{ sale_items : "venduto in"
+
+    categories {
+        INTEGER id PK
+        TEXT name UK
+        TEXT description
+    }
+    customers {
+        INTEGER id PK
+        TEXT full_name
+        TEXT email UK
+        TEXT city
+        TEXT country
+        TEXT tier
+        INTEGER active
+        TEXT created_at
+    }
+    products {
+        INTEGER id PK
+        INTEGER category_id FK
+        TEXT sku UK
+        TEXT name
+        REAL unit_price
+        INTEGER stock_qty
+        INTEGER active
+    }
+    sales {
+        INTEGER id PK
+        INTEGER customer_id FK
+        TEXT sale_date
+        TEXT status
+        TEXT payment_method
+        REAL total_amount
+        TEXT notes
+    }
+    sale_items {
+        INTEGER id PK
+        INTEGER sale_id FK
+        INTEGER product_id FK
+        INTEGER quantity
+        REAL unit_price
+        REAL discount_pct
+    }
+    app_settings {
+        TEXT setting_key PK
+        TEXT setting_value
+        TEXT updated_at
+    }
+    audit_log {
+        TEXT event_time
+        TEXT entity
+        TEXT action
+        TEXT details
+    }
+```
+
+### Contenuto del Database di Esempio
+
+| Oggetto | Tipo | Righe | Scopo dimostrativo in Tabula |
+|---|---|---|---|
+| `categories` | Tabella | 6 | Categorie prodotto referenziate da `products` |
+| `customers` | Tabella | 18 | Clienti con `tier` (`standard`/`silver`/`gold`/`enterprise`) e vincolo `CHECK` |
+| `products` | Tabella | 22 | Catalogo con `sku` univoco, prezzi, giacenze e trigger `trg_products_price_audit` |
+| `sales` | Tabella | 26 | Vendite con stato, metodo di pagamento, totale e trigger `trg_sales_status_audit` |
+| `sale_items` | Tabella | 61 | Righe di dettaglio vendita (oltre 50 righe: ideale per provare paginazione `n`/`p`) |
+| `app_settings` | Tabella `WITHOUT ROWID` | 5 | Mostra il riconoscimento `WITHOUT ROWID` nell'Inspector `[4]` |
+| `audit_log` | Tabella senza PK | 4 | Mostra l'editing sicuro tramite `_rowid_` e il relativo avviso in Commit Preview |
+| `v_sales_summary` | Vista | 26 | Riepilogo vendite con cliente, città e numero articoli (sola lettura) |
+| `v_product_revenue` | Vista | 22 | Fatturato netto e unità vendute per prodotto e categoria |
+
+### Esercizi consigliati in Tabula
+
+1. **Testare i trigger con lo staging**: apri `products`, modifica `unit_price` di un prodotto (`e`), premi `c` per vedere l'anteprima `UPDATE`, conferma (`y`), poi apri `audit_log` per osservare la nuova riga registrata automaticamente da `trg_products_price_audit`.
+2. **Testare filtri e ordinamento**: apri `customers`, premi `/` e inserisci `country = 'Italy' AND tier = 'gold'`, poi ordina per `city` con `s`.
+3. **Eseguire una query analitica in `[2] SQL`**:
+   ```sql
+   SELECT c.country, COUNT(s.id) AS num_sales, ROUND(SUM(s.total_amount), 2) AS revenue
+   FROM sales s
+   JOIN customers c ON c.id = s.customer_id
+   WHERE s.status != 'cancelled'
+   GROUP BY c.country
+   ORDER BY revenue DESC;
+   ```
+4. **Provare il warning `_rowid_`**: modifica una cella in `audit_log` e premi `c` per verificare l'avviso automatico generato dal Commit Preview.
+
+---
+
+## 8. Tabella Completa dei Keybindings
 
 ### Comandi Globali (Modalità Normale)
 - `1`, `2`, `3`, `4` — Focus su Schema / SQL / Grid / Inspector
@@ -246,7 +356,7 @@ L'esportazione include gli aggiornamenti e gli inserimenti presenti in staging e
 
 ---
 
-## 8. Risoluzione dei Problemi
+## 9. Risoluzione dei Problemi
 
 - **Messaggio "Terminal too small"**: Tabula richiede almeno `60` colonne per `18` righe. Allarga la finestra del terminale (il ridimensionamento `KEY_RESIZE` è gestito dinamicamente) oppure premi `q` per uscire.
 - **Bordi distorti su SSH**: avvia con `--ascii` (ed eventualmente `--monochrome`).
