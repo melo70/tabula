@@ -1,13 +1,15 @@
-"""Base Widget, Composite container, and Template Method Panel abstractions."""
+"""Base Widget, Composite container, and btop Template Method Panel abstractions."""
 
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 
 from tabula.core.events import Event
 from tabula.core.state import PanelId, StateStore
 from tabula.patterns.observer import Observer
-from tabula.ui.renderer import Rect, SafeRenderer
+from tabula.ui.renderer import BorderPill, Rect, SafeRenderer
+from tabula.ui.theme import ColorRole
 
 
 class Widget(ABC):
@@ -37,7 +39,7 @@ class CompositeWidget(Widget):
 
 
 class Panel(Widget, Observer):
-    """Template Method panel providing consistent btop-style framing and clipping."""
+    """Template Method panel rendering an independent btop-styled rounded card."""
 
     def __init__(self, panel_id: PanelId, state: StateStore) -> None:
         self._panel_id = panel_id
@@ -51,10 +53,40 @@ class Panel(Widget, Observer):
     @property
     @abstractmethod
     def title(self) -> str:
-        """Title displayed on the top border (e.g. ``[1] Schema``)."""
+        """Fallback title string for this panel."""
+
+    def card_border_role(self) -> ColorRole:
+        """Distinct per-card border color role (like btop's cpu/mem/net/proc cards)."""
+        return {
+            PanelId.SCHEMA: ColorRole.BORDER_SCHEMA,
+            PanelId.SQL: ColorRole.BORDER_SQL,
+            PanelId.GRID: ColorRole.BORDER_GRID,
+            PanelId.INSPECTOR: ColorRole.BORDER_INSPECTOR,
+        }.get(self._panel_id, ColorRole.BORDER)
+
+    def top_left_pills(self) -> Sequence[BorderPill]:
+        """btop-style ┐hotkey label┌ pills on the card's top-left border."""
+        return (BorderPill(hotkey="", label=self.title, active=True),)
+
+    def top_right_pills(self) -> Sequence[BorderPill]:
+        """btop-style ┐badge┌ pills on the card's top-right border."""
+        badge = self.right_badge()
+        return (BorderPill(hotkey="", label=badge, active=False),) if badge else ()
+
+    def bottom_left_pills(self) -> Sequence[BorderPill]:
+        """btop-style ┘hotkey action└ pills on the card's bottom-left border."""
+        return ()
+
+    def bottom_right_pills(self) -> Sequence[BorderPill]:
+        """btop-style ┘counter└ pill on the card's bottom-right border."""
+        return ()
+
+    def scrollbar_metrics(self, inner_height: int) -> tuple[int, int, int] | None:
+        """Optional ``(scroll_offset, visible_rows, total_rows)`` for right-border scrollbar."""
+        return None
 
     def right_badge(self) -> str:
-        """Optional right-aligned badge displayed in the top border."""
+        """Optional right-aligned badge string."""
         return ""
 
     def on_event(self, event: Event) -> None:
@@ -62,20 +94,37 @@ class Panel(Widget, Observer):
         return None
 
     def render(self, renderer: SafeRenderer, rect: Rect, *, focused: bool = False) -> None:
-        """Template Method: draws the panel chrome then delegates inner content."""
+        """Template Method: draws the independent btop card chrome, content, and scrollbar."""
         if rect.height < 2 or rect.width < 4:
             return
-        badge = self.right_badge()
+
+        top_right = list(self.top_right_pills())
         if self._state.zoomed_panel == self._panel_id:
-            badge = f"{badge} | ZOOM" if badge else "ZOOM"
-        inner = renderer.draw_titled_box(
+            top_right.append(BorderPill(hotkey="z", label=" zoom", active=True))
+
+        inner = renderer.draw_btop_card(
             rect,
-            self.title,
+            top_left=self.top_left_pills(),
+            top_right=top_right,
+            bottom_left=self.bottom_left_pills(),
+            bottom_right=self.bottom_right_pills(),
             focused=focused,
-            right_badge=badge,
+            border_role=self.card_border_role(),
         )
         if not inner.is_empty:
             self._render_content(renderer, inner, focused=focused)
+            metrics = self.scrollbar_metrics(inner.height)
+            if metrics is not None:
+                scroll, visible, total = metrics
+                frame_role = ColorRole.BORDER_ACTIVE if focused else self.card_border_role()
+                renderer.draw_scrollbar(
+                    rect,
+                    scroll=scroll,
+                    visible=visible,
+                    total=total,
+                    role=frame_role,
+                    thumb_role=ColorRole.HOTKEY if focused else frame_role,
+                )
 
     @abstractmethod
     def _render_content(

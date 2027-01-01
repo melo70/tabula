@@ -108,7 +108,8 @@ python3 -m tabula [db_path] [options]
 ### Data Grid `[3]`
 - `h`/`j`/`k`/`l` or Arrows: Navigate records & cells (entire current record highlighted with `▸`)
 - `0` / `$` and `g` / `G`: Jump to first/last column and first/last row
-- `v` / `Space`: Open full Record Viewer for the current row
+- `v` / `Space`: Open navigable 2-column Record Viewer (`Field │ Value` with cursor, `y` copy, `e`/`Enter` edit)
+- **Mouse Support**: Left-click any card, Schema item, Grid record/cell, column header (sort), border action pill (`c commit`, `v info`, `^↵ run`, etc.), SQL/Inspector tab, modal item, or top-bar theme badge; scroll wheel supported everywhere.
 - `e` / `Enter`: Edit selected cell (`Ctrl+N` toggles `NULL`) or view record on read-only query results
 - `a`: Stage a new `INSERT` row
 - `d`: Mark / unmark selected row for `DELETE` (or remove staged insert)

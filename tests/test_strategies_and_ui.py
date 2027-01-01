@@ -54,12 +54,12 @@ def test_headless_app_render_and_staging_commit_flow() -> None:
     renderer = SafeRenderer(win, Theme(monochrome=True), ascii_borders=True)
 
     try:
-        # Initial render should show Schema, SQL, Grid, and status bar without errors
+        # Initial render should show btop cards (schema, sql, grid) and status bar without errors
         app.render_frame(renderer)
         screen = win.render_text()
-        assert "[1] Schema" in screen
-        assert "[2] SQL" in screen
-        assert "[3] Grid" in screen
+        assert "1schema" in screen
+        assert "2sql" in screen
+        assert "3grid" in screen
         assert "TABULA" in screen
 
         # Switch to Inspector [4] and zoom
@@ -68,7 +68,7 @@ def test_headless_app_render_and_staging_commit_flow() -> None:
         app.handle_key(ord("z"))
         assert app.state.zoomed_panel == PanelId.INSPECTOR
         app.render_frame(renderer)
-        assert "ZOOM" in win.render_text()
+        assert "zoom" in win.render_text()
         app.handle_key(ord("z"))
 
         # Switch to Grid [3], stage a new row, open commit preview, cancel, then rollback

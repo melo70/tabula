@@ -1,4 +1,4 @@
-"""Modal overlay dialogs: Commit Preview, Confirm, Input, Replace, Theme Picker, Export, and Info."""
+"""Modal overlay dialogs: Record Viewer, Commit Preview, Confirm, Input, Replace, Theme Picker, Export, and Info."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from tabula.patterns.strategy import (
     ParameterizedSqlDmlStrategy,
 )
 from tabula.ui.layout import LayoutRects
-from tabula.ui.renderer import SafeRenderer
+from tabula.ui.renderer import BorderPill, Rect, SafeRenderer
 from tabula.ui.theme import ColorRole, ThemePalette
 
 
@@ -30,7 +30,10 @@ class ModalResult:
 
 
 class Modal(ABC):
-    """Base overlay dialog."""
+    """Base overlay dialog with keyboard and mouse support."""
+
+    def __init__(self) -> None:
+        self._last_rect: Rect | None = None
 
     @property
     @abstractmethod
@@ -41,15 +44,310 @@ class Modal(ABC):
     def handle_key(self, key: int) -> ModalResult | None:
         """Process a key event. Returns ModalResult when closed, or None to stay open."""
 
+    def handle_mouse(self, y: int, x: int, bstate: int) -> ModalResult | None:
+        """Process a mouse event inside or outside the modal. Clicking outside closes safely."""
+        if self._last_rect is not None and not _point_in_rect(self._last_rect, y, x):
+            if bstate & (curses.BUTTON1_CLICKED | curses.BUTTON1_PRESSED | curses.BUTTON1_DOUBLE_CLICKED):
+                return self.handle_key(27)
+        return None
+
     @abstractmethod
     def render(self, renderer: SafeRenderer, layout: LayoutRects) -> None:
         """Render the modal centered on screen."""
+
+
+def _point_in_rect(rect: Rect, y: int, x: int) -> bool:
+    return rect.y <= y < rect.bottom and rect.x <= x < rect.right
+
+
+class RecordDetailModal(Modal):
+    """Navigable 2-column vertical-bar Record Inspector modal (Field │ Value)."""
+
+    def __init__(
+        self,
+        title: str,
+        fields: Sequence[tuple[str, str, str]],
+        *,
+        initial_index: int = 0,
+        editable: bool = False,
+    ) -> None:
+        super().__init__()
+        self._title = title
+        # Each entry: (column_name, formatted_value, stage_tag)
+        self._fields = list(fields)
+        self._editable = editable
+        self._cursor = max(0, min(initial_index, max(0, len(self._fields) - 1)))
+        self._scroll = 0
+        self._val_scroll = 0
+        self._last_body_rect: Rect | None = None
+
+    @property
+    def title(self) -> str:
+        return self._title
+
+    @property
+    def selected_field_index(self) -> int:
+        return self._cursor
+
+    @property
+    def selected_field(self) -> tuple[str, str, str] | None:
+        if 0 <= self._cursor < len(self._fields):
+            return self._fields[self._cursor]
+        return None
+
+    def handle_key(self, key: int) -> ModalResult | None:
+        if key in (27, ord("q"), ord("v")):
+            return ModalResult(confirmed=False)
+        if key in (curses.KEY_DOWN, ord("j")):
+            if self._fields:
+                self._cursor = min(len(self._fields) - 1, self._cursor + 1)
+                self._val_scroll = 0
+            return None
+        if key in (curses.KEY_UP, ord("k")):
+            if self._fields:
+                self._cursor = max(0, self._cursor - 1)
+                self._val_scroll = 0
+            return None
+        if key == curses.KEY_NPAGE:
+            if self._fields:
+                self._cursor = min(len(self._fields) - 1, self._cursor + 8)
+                self._val_scroll = 0
+            return None
+        if key == curses.KEY_PPAGE:
+            if self._fields:
+                self._cursor = max(0, self._cursor - 8)
+                self._val_scroll = 0
+            return None
+        if key in (curses.KEY_HOME, ord("g")):
+            self._cursor = 0
+            self._val_scroll = 0
+            return None
+        if key in (curses.KEY_END, ord("G")) and self._fields:
+            self._cursor = len(self._fields) - 1
+            self._val_scroll = 0
+            return None
+        if key in (curses.KEY_RIGHT, ord("l")):
+            self._val_scroll += 4
+            return None
+        if key in (curses.KEY_LEFT, ord("h")):
+            self._val_scroll = max(0, self._val_scroll - 4)
+            return None
+        if key == ord("y") and self.selected_field is not None:
+            col_name, val_str, _ = self.selected_field
+            return ModalResult(
+                confirmed=True,
+                selected_option="copy",
+                value=val_str,
+                secondary_value=col_name,
+            )
+        if key in (ord("e"), 10, 13, curses.KEY_ENTER) and self.selected_field is not None:
+            if self._editable:
+                col_name, _, _ = self.selected_field
+                return ModalResult(
+                    confirmed=True,
+                    selected_option="edit",
+                    value=col_name,
+                )
+            if key in (10, 13, curses.KEY_ENTER):
+                return ModalResult(confirmed=False)
+        return None
+
+    def handle_mouse(self, y: int, x: int, bstate: int) -> ModalResult | None:
+        if bstate & curses.BUTTON4_PRESSED:
+            return self.handle_key(curses.KEY_UP)
+        if bstate & curses.BUTTON5_PRESSED:
+            return self.handle_key(curses.KEY_DOWN)
+        if self._last_rect is not None and not _point_in_rect(self._last_rect, y, x):
+            if bstate & (curses.BUTTON1_CLICKED | curses.BUTTON1_PRESSED | curses.BUTTON1_DOUBLE_CLICKED):
+                return ModalResult(confirmed=False)
+            return None
+        if self._last_body_rect is not None and _point_in_rect(self._last_body_rect, y, x):
+            idx = self._scroll + (y - self._last_body_rect.y)
+            if 0 <= idx < len(self._fields):
+                self._cursor = idx
+                self._val_scroll = 0
+                if (bstate & curses.BUTTON1_DOUBLE_CLICKED) and self._editable:
+                    return ModalResult(
+                        confirmed=True,
+                        selected_option="edit",
+                        value=self._fields[idx][0],
+                    )
+        return None
+
+    def render(self, renderer: SafeRenderer, layout: LayoutRects) -> None:
+        pref_h = min(max(9, len(self._fields) + 6), max(9, layout.height - 4))
+        pref_w = min(92, max(54, layout.width - 8))
+        rect = layout.centered_modal(preferred_height=pref_h, preferred_width=pref_w)
+        self._last_rect = rect
+
+        counter = f"{self._cursor + 1}/{len(self._fields)}" if self._fields else "0/0"
+        inner = renderer.draw_btop_card(
+            rect,
+            top_left=(BorderPill("", self._title, active=True),),
+            top_right=(BorderPill("", counter, active=True),),
+            focused=True,
+            border_role=ColorRole.MODAL_BORDER,
+            fill_interior=True,
+        )
+        if inner.height < 4 or inner.width < 12:
+            self._last_body_rect = None
+            return
+
+        max_name = max((len(f[0]) for f in self._fields), default=8)
+        field_col_w = max(10, min(26, max_name + 2, inner.width // 3))
+        sep_x = inner.x + 2 + field_col_w  # 2-char pointer gutter + field column
+        val_x = sep_x + 2
+        val_w = max(4, inner.right - val_x)
+
+        # Row 0: Header ("Field" │ "Value")
+        renderer.put_str(
+            inner.y,
+            inner.x + 2,
+            renderer.clip("Field", field_col_w),
+            role=ColorRole.HEADER,
+            max_width=field_col_w,
+            bold=True,
+        )
+        renderer.put_str(inner.y, sep_x, renderer.box.v, role=ColorRole.MODAL_BORDER, max_width=1)
+        renderer.put_str(
+            inner.y,
+            val_x,
+            renderer.clip("Value", val_w),
+            role=ColorRole.HEADER,
+            max_width=val_w,
+            bold=True,
+        )
+
+        # Row 1: Closed horizontal header divider with ┼ junction at sep_x
+        renderer.draw_closed_h_divider(
+            inner.y + 1,
+            rect.x,
+            rect.width,
+            role=ColorRole.MODAL_BORDER,
+            cross_xs=(sep_x,),
+        )
+
+        body_y = inner.y + 2
+        body_h = max(1, inner.height - 4)
+        self._last_body_rect = Rect(y=body_y, x=inner.x, height=body_h, width=inner.width)
+
+        if self._cursor < self._scroll:
+            self._scroll = self._cursor
+        elif self._cursor >= self._scroll + body_h:
+            self._scroll = self._cursor - body_h + 1
+
+        for offset in range(body_h):
+            idx = self._scroll + offset
+            y = body_y + offset
+            if idx >= len(self._fields):
+                # Keep vertical bar continuous across empty rows too
+                renderer.put_str(y, sep_x, renderer.box.v, role=ColorRole.MODAL_BORDER, max_width=1)
+                continue
+
+            col_name, val_str, tag = self._fields[idx]
+            is_cur = idx == self._cursor
+            is_odd = (idx % 2) == 1
+
+            row_bg_role = (
+                ColorRole.ROW_SELECTED
+                if is_cur
+                else (ColorRole.ROW_ODD if is_odd else ColorRole.ROW_EVEN)
+            )
+            renderer.put_str(y, inner.x, " " * inner.width, role=row_bg_role, max_width=inner.width)
+
+            ptr = renderer.box.pointer if is_cur else " "
+            renderer.put_str(
+                y,
+                inner.x,
+                f"{ptr} ",
+                role=ColorRole.ROW_SELECTED if is_cur else row_bg_role,
+                max_width=2,
+                bold=is_cur,
+            )
+
+            name_role = (
+                ColorRole.ROW_SELECTED
+                if is_cur
+                else (ColorRole.COL_PRIMARY_ODD if is_odd else ColorRole.COL_PRIMARY_EVEN)
+            )
+            renderer.put_str(
+                y,
+                inner.x + 2,
+                renderer.clip(col_name, field_col_w - 1),
+                role=name_role,
+                max_width=field_col_w - 1,
+                bold=is_cur,
+            )
+
+            # Vertical bar separating Field │ Value
+            renderer.put_str(
+                y,
+                sep_x,
+                renderer.box.v,
+                role=ColorRole.ROW_SELECTED if is_cur else ColorRole.MODAL_BORDER,
+                max_width=1,
+            )
+
+            full_val = f"{val_str}{tag}"
+            if is_cur and self._val_scroll > 0:
+                shown_val = full_val[self._val_scroll :] if self._val_scroll < len(full_val) else ""
+            else:
+                shown_val = full_val
+
+            if is_cur:
+                val_role = ColorRole.ROW_SELECTED
+            elif tag.strip() == "[+]":
+                val_role = ColorRole.STAGED_INSERT
+            elif tag.strip() == "[~]":
+                val_role = ColorRole.STAGED_UPDATE
+            elif val_str == "NULL":
+                val_role = ColorRole.COL_NULL_ODD if is_odd else ColorRole.COL_NULL_EVEN
+            else:
+                val_role = row_bg_role
+
+            renderer.put_str(
+                y,
+                val_x,
+                renderer.clip(shown_val, val_w),
+                role=val_role,
+                max_width=val_w,
+                bold=is_cur,
+            )
+
+        # Closed footer divider with ┴ junction ending the vertical bar cleanly
+        renderer.draw_closed_h_divider(
+            inner.bottom - 2,
+            rect.x,
+            rect.width,
+            role=ColorRole.MODAL_BORDER,
+            up_xs=(sep_x,),
+        )
+        edit_hint = "  [e/↵] Edit" if self._editable else ""
+        footer = f"[↑↓/j/k] Navigate  [←→] Scroll Val{edit_hint}  [y] Copy  [Esc/q] Close"
+        renderer.put_str(
+            inner.bottom - 1,
+            inner.x,
+            renderer.clip(footer, inner.width),
+            role=ColorRole.MUTED,
+            max_width=inner.width,
+        )
+
+        # Scrollbar on modal right border if many columns
+        renderer.draw_scrollbar(
+            rect,
+            scroll=self._scroll,
+            visible=body_h,
+            total=len(self._fields),
+            role=ColorRole.MODAL_BORDER,
+            thumb_role=ColorRole.HOTKEY,
+        )
 
 
 class CommitPreviewModal(Modal):
     """Displays staged SQL statements, counts, and warnings prior to COMMIT."""
 
     def __init__(self, preview: CommitPreview) -> None:
+        super().__init__()
         self._preview = preview
         self._strategies: tuple[DmlPreviewStrategy, ...] = (
             InlineLiteralSqlDmlStrategy(),
@@ -112,11 +410,19 @@ class CommitPreviewModal(Modal):
             self._scroll = max(0, self._scroll - 8)
         return None
 
+    def handle_mouse(self, y: int, x: int, bstate: int) -> ModalResult | None:
+        if bstate & curses.BUTTON4_PRESSED:
+            return self.handle_key(curses.KEY_UP)
+        if bstate & curses.BUTTON5_PRESSED:
+            return self.handle_key(curses.KEY_DOWN)
+        return super().handle_mouse(y, x, bstate)
+
     def render(self, renderer: SafeRenderer, layout: LayoutRects) -> None:
         rect = layout.centered_modal(
             preferred_height=min(24, max(12, layout.height - 4)),
             preferred_width=min(92, max(50, layout.width - 6)),
         )
+        self._last_rect = rect
         inner = renderer.draw_titled_box(
             rect,
             self.title,
@@ -165,6 +471,7 @@ class ConfirmModal(Modal):
     """Simple Yes/No confirmation modal."""
 
     def __init__(self, title: str, message: str, *, danger: bool = False) -> None:
+        super().__init__()
         self._title = title
         self._message = message
         self._danger = danger
@@ -186,6 +493,7 @@ class ConfirmModal(Modal):
             preferred_height=len(msg_lines) + 6,
             preferred_width=min(70, max(44, max(len(line) for line in msg_lines) + 6)),
         )
+        self._last_rect = rect
         inner = renderer.draw_titled_box(
             rect,
             self._title,
@@ -225,6 +533,7 @@ class InputModal(Modal):
         allow_null: bool = False,
         is_null: bool = False,
     ) -> None:
+        super().__init__()
         self._title = title
         self._prompt = prompt
         self._buffer = initial_value
@@ -281,6 +590,7 @@ class InputModal(Modal):
 
     def render(self, renderer: SafeRenderer, layout: LayoutRects) -> None:
         rect = layout.centered_modal(preferred_height=8, preferred_width=min(76, layout.width - 6))
+        self._last_rect = rect
         inner = renderer.draw_titled_box(
             rect,
             self._title,
@@ -344,6 +654,7 @@ class ReplaceModal(Modal):
     """Notepad++-style Find & Replace All dialog with two editable fields."""
 
     def __init__(self, initial_find: str = "") -> None:
+        super().__init__()
         self._find = initial_find
         self._replace = ""
         self._focus_field = 0  # 0 = find, 1 = replace
@@ -408,6 +719,7 @@ class ReplaceModal(Modal):
 
     def render(self, renderer: SafeRenderer, layout: LayoutRects) -> None:
         rect = layout.centered_modal(preferred_height=10, preferred_width=min(74, layout.width - 6))
+        self._last_rect = rect
         inner = renderer.draw_titled_box(
             rect,
             self.title,
@@ -458,7 +770,7 @@ class ReplaceModal(Modal):
 
 
 class ThemePickerModal(Modal):
-    """Interactive live-preview Theme Selector modal persisted to config.json."""
+    """Interactive live-preview Theme Selector modal with mouse click support."""
 
     def __init__(
         self,
@@ -467,6 +779,7 @@ class ThemePickerModal(Modal):
         *,
         on_preview: Callable[[str], None] | None = None,
     ) -> None:
+        super().__init__()
         self._palettes = list(palettes)
         self._original_key = current_key
         self._on_preview = on_preview
@@ -476,6 +789,7 @@ class ThemePickerModal(Modal):
                 self._idx = i
                 break
         self._scroll = 0
+        self._last_list_rect: Rect | None = None
 
     @property
     def title(self) -> str:
@@ -513,10 +827,32 @@ class ThemePickerModal(Modal):
             return None
         return None
 
+    def handle_mouse(self, y: int, x: int, bstate: int) -> ModalResult | None:
+        if bstate & curses.BUTTON4_PRESSED:
+            return self.handle_key(curses.KEY_UP)
+        if bstate & curses.BUTTON5_PRESSED:
+            return self.handle_key(curses.KEY_DOWN)
+        if self._last_rect is not None and not _point_in_rect(self._last_rect, y, x):
+            if bstate & (curses.BUTTON1_CLICKED | curses.BUTTON1_PRESSED | curses.BUTTON1_DOUBLE_CLICKED):
+                return self.handle_key(27)
+            return None
+        if self._last_list_rect is not None and _point_in_rect(self._last_list_rect, y, x):
+            idx = self._scroll + (y - self._last_list_rect.y)
+            if 0 <= idx < len(self._palettes):
+                was_same = idx == self._idx
+                self._idx = idx
+                self._emit_preview()
+                if (bstate & curses.BUTTON1_DOUBLE_CLICKED) or (
+                    was_same and (bstate & curses.BUTTON1_CLICKED)
+                ):
+                    return ModalResult(confirmed=True, selected_option=self._palettes[idx].key)
+        return None
+
     def render(self, renderer: SafeRenderer, layout: LayoutRects) -> None:
         pref_h = min(len(self._palettes) + 5, max(10, layout.height - 4))
         pref_w = min(78, max(50, layout.width - 8))
         rect = layout.centered_modal(preferred_height=pref_h, preferred_width=pref_w)
+        self._last_rect = rect
         inner = renderer.draw_titled_box(
             rect,
             self.title,
@@ -525,9 +861,11 @@ class ThemePickerModal(Modal):
             fill_interior=True,
         )
         if inner.height < 3:
+            self._last_list_rect = None
             return
 
         body_h = inner.height - 2
+        self._last_list_rect = Rect(y=inner.y, x=inner.x, height=body_h, width=inner.width)
         if self._idx < self._scroll:
             self._scroll = self._idx
         elif self._idx >= self._scroll + body_h:
@@ -547,7 +885,7 @@ class ThemePickerModal(Modal):
                 inner.y + offset,
                 inner.x,
                 renderer.clip(line, inner.width),
-                role=ColorRole.SELECTED if is_sel else ColorRole.DEFAULT,
+                role=ColorRole.ROW_SELECTED if is_sel else ColorRole.DEFAULT,
                 max_width=inner.width,
                 pad_width=inner.width,
                 bold=is_sel,
@@ -563,7 +901,7 @@ class ThemePickerModal(Modal):
             inner.bottom - 1,
             inner.x,
             renderer.clip(
-                "[Enter] Save & Apply   [j/k/Arrows] Live Preview   [Esc] Revert",
+                "[Enter/Click] Save & Apply   [↑↓] Live Preview   [Esc] Revert",
                 inner.width,
             ),
             role=ColorRole.HEADER,
@@ -575,11 +913,13 @@ class ExportModal(Modal):
     """Modal selecting export strategy (CSV/TSV/JSON/SQL) and output path."""
 
     def __init__(self, formats: Sequence[str], default_stem: str = "export") -> None:
+        super().__init__()
         self._formats = list(formats) or ["CSV"]
         self._fmt_idx = 0
         self._stem = default_stem
         self._path = f"{default_stem}.{self._formats[0].lower()}"
         self._cursor = len(self._path)
+        self._fmt_spans: list[tuple[int, int, int, int]] = []  # (idx, y, x1, x2)
 
     @property
     def title(self) -> str:
@@ -629,8 +969,18 @@ class ExportModal(Modal):
             return None
         return None
 
+    def handle_mouse(self, y: int, x: int, bstate: int) -> ModalResult | None:
+        if bstate & (curses.BUTTON1_CLICKED | curses.BUTTON1_PRESSED):
+            for idx, fy, x1, x2 in self._fmt_spans:
+                if y == fy and x1 <= x <= x2:
+                    self._fmt_idx = idx
+                    self._sync_extension()
+                    return None
+        return super().handle_mouse(y, x, bstate)
+
     def render(self, renderer: SafeRenderer, layout: LayoutRects) -> None:
         rect = layout.centered_modal(preferred_height=10, preferred_width=min(74, layout.width - 6))
+        self._last_rect = rect
         inner = renderer.draw_titled_box(
             rect,
             self.title,
@@ -641,8 +991,9 @@ class ExportModal(Modal):
         if inner.height < 5:
             return
 
-        renderer.put_str(inner.y, inner.x, "Format (Tab to switch):", role=ColorRole.HEADER)
+        renderer.put_str(inner.y, inner.x, "Format (Tab or click to switch):", role=ColorRole.HEADER)
         cx = inner.x
+        self._fmt_spans = []
         for i, fmt in enumerate(self._formats):
             active = i == self._fmt_idx
             pill = f" {fmt} "
@@ -653,6 +1004,7 @@ class ExportModal(Modal):
                 role=ColorRole.SELECTED if active else ColorRole.MUTED,
                 max_width=max(0, inner.right - cx),
             )
+            self._fmt_spans.append((i, inner.y + 1, cx, cx + len(pill) - 1))
             cx += len(pill) + 1
 
         renderer.put_str(inner.y + 3, inner.x, "Output file path:", role=ColorRole.HEADER)
@@ -681,7 +1033,7 @@ class ExportModal(Modal):
 
 
 class TextModal(Modal):
-    """Scrollable read-only modal for SQL errors, record viewer, help, and integrity reports."""
+    """Scrollable read-only modal for SQL errors, help, and integrity reports."""
 
     def __init__(
         self,
@@ -690,6 +1042,7 @@ class TextModal(Modal):
         *,
         is_error: bool = False,
     ) -> None:
+        super().__init__()
         self._title = title
         self._lines = list(lines) or [""]
         self._is_error = is_error
@@ -712,10 +1065,18 @@ class TextModal(Modal):
             self._scroll = max(0, self._scroll - 8)
         return None
 
+    def handle_mouse(self, y: int, x: int, bstate: int) -> ModalResult | None:
+        if bstate & curses.BUTTON4_PRESSED:
+            return self.handle_key(curses.KEY_UP)
+        if bstate & curses.BUTTON5_PRESSED:
+            return self.handle_key(curses.KEY_DOWN)
+        return super().handle_mouse(y, x, bstate)
+
     def render(self, renderer: SafeRenderer, layout: LayoutRects) -> None:
         pref_h = min(max(9, len(self._lines) + 5), max(9, layout.height - 4))
         pref_w = min(86, max(48, layout.width - 6))
         rect = layout.centered_modal(preferred_height=pref_h, preferred_width=pref_w)
+        self._last_rect = rect
         inner = renderer.draw_titled_box(
             rect,
             self._title,

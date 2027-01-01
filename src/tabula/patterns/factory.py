@@ -16,6 +16,7 @@ from tabula.ui.widgets.modal import (
     ExportModal,
     InputModal,
     Modal,
+    RecordDetailModal,
     ReplaceModal,
     TextModal,
     ThemePickerModal,
@@ -126,8 +127,19 @@ class ModalFactory:
         return ExportModal(formats=formats, default_stem=default_stem)
 
     @staticmethod
-    def create_record_detail(title: str, lines: Sequence[str]) -> Modal:
-        return TextModal(title=title, lines=lines, is_error=False)
+    def create_record_detail(
+        title: str,
+        fields: Sequence[tuple[str, str, str]],
+        *,
+        initial_index: int = 0,
+        editable: bool = False,
+    ) -> RecordDetailModal:
+        return RecordDetailModal(
+            title=title,
+            fields=fields,
+            initial_index=initial_index,
+            editable=editable,
+        )
 
     @staticmethod
     def create_error(title: str, message: str) -> Modal:

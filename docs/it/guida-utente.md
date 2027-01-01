@@ -156,8 +156,8 @@ Un vero editor multi-scheda per scrivere, formattare ed eseguire query SQLite co
 Visualizza sia le tabelle sia i **risultati di qualunque query eseguita in `[2] SQL`** in una griglia completamente navigabile con **evidenziazione dell'intero record corrente**:
 
 - **Evidenziazione del record corrente**: tutta la riga attiva viene evidenziata con una barra continua e il puntatore `▸` nel margine, mentre la cella attiva riceve un ulteriore contrasto; il badge in alto mostra sempre `Row X/Y`.
-- **Navigazione**: `h`/`j`/`k`/`l` o frecce; `0`/`$` (prima/ultima colonna), `g`/`Home` e `G`/`End` (prima/ultima riga), `n`/`p` o `PgDn`/`PgUp` (pagine).
-- **Record Viewer (`v` o `Spazio`)**: apre una vista verticale completa `colonna : valore` del record corrente (comodissima su risultati query con molte colonne).
+- **Navigazione tastiera e mouse**: `h`/`j`/`k`/`l` o frecce; `0`/`$` (prima/ultima colonna), `g`/`Home` e `G`/`End` (prima/ultima riga), `n`/`p` o `PgDn`/`PgUp` (pagine). Supporto completo al **click sinistro del mouse** (e rotellina) per selezionare qualsiasi scheda, tabella nello Schema, record/cella nella griglia, intestazione di colonna per ordinare, pillole nei bordi (`v info`, `e edit`, `a add`, `d del`, `c commit`, `^↵ run`, ecc.), tab SQL, sub-tab Inspector e badge tema.
+- **Record Viewer navigabile (`v` o `Spazio`)**: apre una vista verticale a 2 colonne divise da barra verticale (`Field │ Value`) con **cursore navigabile** sui singoli campi (`↑↓`/`j`/`k` o click del mouse), scorrimento orizzontale sui valori lunghi (`←→`), copia del valore del campo (`y`) ed editing diretto del campo selezionato (`e`/`Enter` o doppio click).
 - **Ordinamento e Filtro `WHERE`**: **`s`** cicla `ASC (▲)` -> `DESC (▼)` -> `OFF`; **`/`** imposta un filtro `WHERE`; **`\`** lo rimuove.
 - **Modifiche in Staging**: **`e`**/`Enter` modifica la cella (`Ctrl+N` = `NULL`), **`a`** aggiunge riga `[+]`, **`d`** marca/smarca `[-]`, **`u`/`U`** Undo/Redo.
 

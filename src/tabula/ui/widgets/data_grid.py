@@ -1,13 +1,14 @@
-"""Data Grid widget with full current-record highlight, closed dividers, and staging badges."""
+"""btop-styled Data Grid with bicolore rows, data-type color variations, and full record highlight."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from tabula.core.state import PanelId, StateStore
 from tabula.core.transactions import RowChangeKind, RowKey, StagedInsert
-from tabula.ui.renderer import Rect, SafeRenderer
+from tabula.ui.renderer import BorderPill, Rect, SafeRenderer
 from tabula.ui.theme import ColorRole
 from tabula.ui.widgets.base import Panel
 
@@ -23,10 +24,12 @@ class GridRowView:
 
 
 class DataGridWidget(Panel):
-    """Bottom-right navigable Data Grid highlighting the current record and staged edits."""
+    """Bottom-right btop-style card showing bicolore, color-coded query results and staged edits."""
 
     def __init__(self, state: StateStore) -> None:
         super().__init__(PanelId.GRID, state)
+        self._last_inner: Rect | None = None
+        self._last_col_spans: list[tuple[int, int, int]] = []  # (col_idx, x_start, x_end)
 
     @property
     def title(self) -> str:
@@ -37,22 +40,79 @@ class DataGridWidget(Panel):
             return "[3] Query Result"
         return "[3] Grid"
 
-    def right_badge(self) -> str:
+    def top_left_pills(self) -> Sequence[BorderPill]:
         grid = self._state.grid
-        parts: list[str] = []
+        pills = [BorderPill(hotkey="3", label="grid", active=True)]
+        if grid.source_table:
+            pills.append(BorderPill(hotkey="", label=grid.source_table, active=True))
+        elif grid.columns:
+            pills.append(BorderPill(hotkey="", label="result", active=True))
         if grid.filter_where:
-            parts.append("FILTER")
+            pills.append(
+                BorderPill(
+                    hotkey="/",
+                    label=f" {grid.filter_where[:18]}",
+                    active=True,
+                    label_role=ColorRole.WARNING,
+                )
+            )
+        return pills
+
+    def top_right_pills(self) -> Sequence[BorderPill]:
+        grid = self._state.grid
+        pills: list[BorderPill] = []
         if grid.sort_col:
             arrow = "▼" if grid.sort_desc else "▲"
-            parts.append(f"{grid.sort_col}{arrow}")
-        views_count = len(self.build_visible_rows())
-        if views_count > 0:
-            parts.append(f"Row {grid.cursor_row + 1}/{views_count}")
-        parts.append(f"P{grid.page + 1}/{grid.total_pages}")
-        parts.append(f"{grid.total_rows}r")
+            pills.append(BorderPill(hotkey="<", label=f" {grid.sort_col} {arrow} >", active=True))
+        if grid.total_pages > 1:
+            pills.append(BorderPill(hotkey="", label=f"P{grid.page + 1}/{grid.total_pages}", active=False))
         if grid.last_elapsed_ms > 0:
-            parts.append(f"{grid.last_elapsed_ms:.1f}ms")
-        return " │ ".join(parts)
+            pills.append(BorderPill(hotkey="", label=f"{grid.last_elapsed_ms:.1f}ms", active=False))
+        return pills
+
+    def bottom_left_pills(self) -> Sequence[BorderPill]:
+        pills = [
+            BorderPill(hotkey="↑↓", label=" select", active=True),
+            BorderPill(hotkey="v", label=" info", active=True),
+        ]
+        if self._state.grid.is_editable and not self._state.read_only:
+            staged_count = self._state.staging.total_changes
+            commit_lbl = f" commit({staged_count})" if staged_count > 0 else " commit"
+            pills.extend(
+                [
+                    BorderPill(hotkey="e", label=" edit", active=True),
+                    BorderPill(hotkey="a", label=" add", active=True),
+                    BorderPill(hotkey="d", label=" del", active=True),
+                    BorderPill(
+                        hotkey="c",
+                        label=commit_lbl,
+                        active=staged_count > 0,
+                        label_role=ColorRole.STATUS_STAGED if staged_count > 0 else None,
+                    ),
+                ]
+            )
+        pills.extend(
+            [
+                BorderPill(hotkey="s", label=" sort", active=True),
+                BorderPill(hotkey="/", label=" filter", active=True),
+                BorderPill(hotkey="x", label=" export", active=True),
+            ]
+        )
+        return pills
+
+    def bottom_right_pills(self) -> Sequence[BorderPill]:
+        views = self.build_visible_rows()
+        if not views:
+            return (BorderPill(hotkey="", label="0/0", active=False),)
+        cur = min(self._state.grid.cursor_row + 1, len(views))
+        return (BorderPill(hotkey="", label=f"{cur}/{len(views)}", active=True),)
+
+    def scrollbar_metrics(self, inner_height: int) -> tuple[int, int, int] | None:
+        views = self.build_visible_rows()
+        rows_h = max(0, inner_height - 1)
+        if not views or rows_h <= 0:
+            return None
+        return (self._state.grid.scroll_row, rows_h, len(views))
 
     def build_visible_rows(self) -> list[GridRowView]:
         """Combine persisted page rows with any staged INSERT rows for the active table."""
@@ -111,14 +171,13 @@ class DataGridWidget(Panel):
                 return orig, override
         return orig, orig
 
-    def current_record_lines(self) -> list[str]:
-        """Format all columns and effective values of the current record for Record Viewer."""
+    def current_record_fields(self) -> list[tuple[str, str, str]]:
+        """Return ``(column_name, formatted_value, stage_tag)`` tuples for RecordDetailModal."""
         rv = self.current_row_view()
         cols = self._state.grid.columns
         if rv is None or not cols:
             return []
-        max_col = min(28, max(len(c) for c in cols))
-        lines: list[str] = []
+        fields: list[tuple[str, str, str]] = []
         for idx, col in enumerate(cols):
             val = rv.raw_values[idx] if idx < len(rv.raw_values) else None
             tag = ""
@@ -130,8 +189,46 @@ class DataGridWidget(Panel):
                 if modified:
                     val = override
                     tag = " [~]"
-            lines.append(f"{col:<{max_col}} : {_format_cell(val)}{tag}")
-        return lines
+            fields.append((col, _format_cell(val), tag))
+        return fields
+
+    def current_record_lines(self) -> list[str]:
+        """Format all columns and effective values of the current record as plain lines."""
+        fields = self.current_record_fields()
+        if not fields:
+            return []
+        max_col = min(28, max(len(c) for c, _, _ in fields))
+        return [f"{col:<{max_col}} │ {val}{tag}" for col, val, tag in fields]
+
+    def hit_test(self, y: int, x: int) -> tuple[str, int, int] | None:
+        """Map screen coordinates ``(y, x)`` inside the grid to header or cell indices."""
+        inner = self._last_inner
+        if inner is None or not (inner.y <= y < inner.bottom and inner.x <= x < inner.right):
+            return None
+
+        clicked_col = self._state.grid.cursor_col
+        for col_idx, x1, x2 in self._last_col_spans:
+            if x1 <= x <= x2:
+                clicked_col = col_idx
+                break
+        else:
+            if self._last_col_spans:
+                if x < self._last_col_spans[0][1]:
+                    clicked_col = self._last_col_spans[0][0]
+                elif x > self._last_col_spans[-1][2]:
+                    clicked_col = self._last_col_spans[-1][0]
+
+        if y == inner.y:
+            for col_idx, x1, x2 in self._last_col_spans:
+                if x1 <= x <= x2:
+                    return ("header", col_idx, -1)
+            return None
+
+        views = self.build_visible_rows()
+        row_idx = self._state.grid.scroll_row + (y - (inner.y + 1))
+        if 0 <= row_idx < len(views):
+            return ("cell", row_idx, clicked_col)
+        return None
 
     def move_cursor(self, drow: int, dcol: int) -> None:
         views = self.build_visible_rows()
@@ -199,6 +296,24 @@ class DataGridWidget(Panel):
                     widths[i] = min(max_w, cell_len)
         return widths
 
+    def _identify_primary_text_col(
+        self,
+        columns: tuple[str, ...],
+        views: list[GridRowView],
+    ) -> int:
+        """Pick the main label/name column to highlight in btop's signature emerald accent."""
+        preferred = ("name", "full_name", "username", "title", "product_name", "customer_name", "sku", "email", "setting_key")
+        for idx, col in enumerate(columns):
+            if col.lower() in preferred:
+                return idx
+        # Fallback: first non-numeric string column
+        if views:
+            sample_row = views[0].raw_values
+            for idx, val in enumerate(sample_row):
+                if isinstance(val, str):
+                    return idx
+        return 1 if len(columns) > 1 else 0
+
     def _render_content(
         self,
         renderer: SafeRenderer,
@@ -206,9 +321,11 @@ class DataGridWidget(Panel):
         *,
         focused: bool,
     ) -> None:
+        self._last_inner = inner
+        self._last_col_spans = []
         grid = self._state.grid
         if not grid.columns:
-            msg = "No data loaded. Select a table in [1] Schema or run a query in [2] SQL."
+            msg = "Select a table in ¹schema or run a query in ²sql (Ctrl+Enter)."
             renderer.put_str(
                 inner.y,
                 inner.x,
@@ -221,9 +338,12 @@ class DataGridWidget(Panel):
         views = self.build_visible_rows()
         grid.clamp_cursor(len(views))
         col_widths = self._compute_col_widths(grid.columns, views)
+        primary_col_idx = self._identify_primary_text_col(grid.columns, views)
 
-        # 5-char gutter: "▸[+] " / " [~] " / "▸    "
-        gutter_w = 5
+        # Compact 2-char gutter ("▸ ") when clean, expanding to 5-char ("▸[+] ") when staged edits exist
+        has_staged_rows = not self._state.staging.is_empty
+        gutter_w = 5 if has_staged_rows else 2
+        col_gap = 2
         data_x = inner.x + gutter_w
         data_w = max(1, inner.width - gutter_w)
 
@@ -231,76 +351,48 @@ class DataGridWidget(Panel):
         if grid.cursor_col < grid.scroll_col:
             grid.scroll_col = grid.cursor_col
         while grid.scroll_col < grid.cursor_col:
-            used = sum(col_widths[c] + 1 for c in range(grid.scroll_col, grid.cursor_col + 1))
-            if used <= data_w:
+            used = sum(col_widths[c] + col_gap for c in range(grid.scroll_col, grid.cursor_col + 1))
+            if used - col_gap <= data_w:
                 break
             grid.scroll_col += 1
 
-        vis_cols: list[tuple[int, int]] = []  # (col_idx, width)
-        sep_xs: list[int] = [inner.x + gutter_w - 1]
+        vis_cols: list[tuple[int, int]] = []
         rem_w = data_w
-        scan_x = data_x
         for col_idx in range(grid.scroll_col, len(grid.columns)):
             if rem_w <= 0:
                 break
             w = min(col_widths[col_idx], rem_w)
             vis_cols.append((col_idx, w))
-            scan_x += w
-            if scan_x < inner.right:
-                sep_xs.append(scan_x)
-                scan_x += 1
-            rem_w -= w + 1
+            rem_w -= w + col_gap
 
-        frame_role = ColorRole.BORDER_ACTIVE if focused else ColorRole.BORDER
-
-        # Row 0: Column header
-        renderer.put_str(inner.y, inner.x, " ST ", role=ColorRole.HEADER, max_width=gutter_w - 1)
-        renderer.put_str(
-            inner.y,
-            inner.x + gutter_w - 1,
-            renderer.box.v,
-            role=frame_role,
-            max_width=1,
-        )
+        # Row 0: Crisp btop-style column headers (e.g. "Id:   Name:   Email:   Price:")
+        renderer.put_str(inner.y, inner.x, "     ", role=ColorRole.HEADER, max_width=gutter_w)
         cx = data_x
         for col_idx, w in vis_cols:
+            self._last_col_spans.append((col_idx, cx, cx + w - 1))
             col_name = grid.columns[col_idx]
             if grid.sort_col == col_name:
                 label = f"{col_name}{'▼' if grid.sort_desc else '▲'}"
             else:
-                label = col_name
+                label = f"{col_name}:"
             is_cur_col = col_idx == grid.cursor_col and focused
             renderer.put_str(
                 inner.y,
                 cx,
                 renderer.clip(label, w),
-                role=ColorRole.TITLE_ACTIVE if is_cur_col else ColorRole.HEADER,
+                role=ColorRole.HOTKEY if is_cur_col else ColorRole.HEADER,
                 max_width=w,
                 pad_width=w,
-                bold=is_cur_col,
+                bold=True,
+                underline=is_cur_col,
             )
-            cx += w
-            if cx < inner.right:
-                renderer.put_str(inner.y, cx, renderer.box.v, role=frame_role, max_width=1)
-                cx += 1
+            cx += w + col_gap
 
         if inner.height < 2:
             return
 
-        # Row 1: Closed horizontal divider joining panel borders (├────┼────┤)
-        if inner.height >= 3:
-            renderer.draw_closed_h_divider(
-                inner.y + 1,
-                inner.x - 1,
-                inner.width + 2,
-                role=frame_role,
-                cross_xs=sep_xs,
-            )
-            rows_start_y = inner.y + 2
-            rows_h = inner.height - 2
-        else:
-            rows_start_y = inner.y + 1
-            rows_h = inner.height - 1
+        rows_start_y = inner.y + 1
+        rows_h = inner.height - 1
 
         if not views:
             renderer.put_str(
@@ -327,6 +419,7 @@ class DataGridWidget(Panel):
                 break
             rv = views[r_idx]
             is_cur_row = r_idx == grid.cursor_row
+            is_odd = (r_idx % 2) == 1
 
             if rv.is_staged_insert:
                 row_status: RowChangeKind | None = RowChangeKind.INSERT
@@ -344,36 +437,33 @@ class DataGridWidget(Panel):
             else:
                 marker, marker_role = "   ", ColorRole.MUTED
 
-            # Pre-fill entire current record line for a continuous highlight band
-            if is_cur_row:
-                renderer.put_str(
-                    y,
-                    inner.x,
-                    " " * inner.width,
-                    role=row_highlight_role,
-                    max_width=inner.width,
-                )
+            # Fill entire row with zebra background (bicolore) or active record highlight bar
+            base_row_role = (
+                row_highlight_role
+                if is_cur_row
+                else (ColorRole.ROW_ODD if is_odd else ColorRole.ROW_EVEN)
+            )
+            renderer.put_str(
+                y,
+                inner.x,
+                " " * inner.width,
+                role=base_row_role,
+                max_width=inner.width,
+            )
 
             ptr = renderer.box.pointer if is_cur_row else " "
-            gutter_text = f"{ptr}{marker}"
+            gutter_text = f"{ptr}{marker}" if has_staged_rows else f"{ptr} "
             renderer.put_str(
                 y,
                 inner.x,
                 gutter_text,
                 role=(
-                    marker_role
-                    if row_status is not None and not is_cur_row
-                    else (row_highlight_role if is_cur_row else marker_role)
+                    row_highlight_role
+                    if is_cur_row
+                    else (marker_role if row_status is not None else base_row_role)
                 ),
-                max_width=gutter_w - 1,
-                bold=is_cur_row,
-            )
-            renderer.put_str(
-                y,
-                inner.x + gutter_w - 1,
-                renderer.box.v,
-                role=row_highlight_role if is_cur_row else frame_role,
-                max_width=1,
+                max_width=gutter_w,
+                bold=is_cur_row or row_status is not None,
             )
 
             cx = data_x
@@ -390,15 +480,18 @@ class DataGridWidget(Panel):
                         display_val = override
 
                 text = _format_cell(display_val)
-                is_cur_cell = is_cur_row and col_idx == grid.cursor_col
+                is_numeric = isinstance(display_val, (int, float)) and not isinstance(display_val, bool)
+                clipped = renderer.clip(text, w)
+                # Right-align numeric columns like btop's Pid/Threads/MemB/Cpu%
+                aligned = clipped.rjust(w) if is_numeric else clipped.ljust(w)
 
+                is_cur_cell = is_cur_row and col_idx == grid.cursor_col
                 if is_cur_cell and focused:
                     role = ColorRole.SELECTED
                     bold = True
                 elif is_cur_row:
-                    # Highlight the entire current record; keep subtle staging/bold emphasis
                     role = row_highlight_role
-                    bold = cell_modified or row_status is not None or is_cur_cell
+                    bold = cell_modified or row_status is not None or col_idx == primary_col_idx
                 elif row_status == RowChangeKind.DELETE:
                     role = ColorRole.STAGED_DELETE
                     bold = False
@@ -409,37 +502,38 @@ class DataGridWidget(Panel):
                     role = ColorRole.STAGED_UPDATE
                     bold = True
                 elif display_val is None:
-                    role = ColorRole.MUTED
+                    role = ColorRole.COL_NULL_ODD if is_odd else ColorRole.COL_NULL_EVEN
+                    bold = False
+                elif col_idx == 0 and (col_name.lower() == "id" or col_name.lower().endswith("_id") or is_numeric):
+                    role = ColorRole.COL_PK_ODD if is_odd else ColorRole.COL_PK_EVEN
+                    bold = True
+                elif col_idx == primary_col_idx:
+                    role = ColorRole.COL_PRIMARY_ODD if is_odd else ColorRole.COL_PRIMARY_EVEN
+                    bold = False
+                elif is_numeric:
+                    role = ColorRole.COL_NUM_ODD if is_odd else ColorRole.COL_NUM_EVEN
                     bold = False
                 else:
-                    role = ColorRole.DEFAULT
+                    role = ColorRole.ROW_ODD if is_odd else ColorRole.ROW_EVEN
                     bold = False
 
                 renderer.put_str(
                     y,
                     cx,
-                    renderer.clip(text, w),
+                    aligned,
                     role=role,
                     max_width=w,
-                    pad_width=w,
                     bold=bold,
                     underline=is_cur_row and cell_modified,
                 )
-                cx += w
-                if cx < inner.right:
-                    renderer.put_str(
-                        y,
-                        cx,
-                        renderer.box.v,
-                        role=row_highlight_role if is_cur_row else frame_role,
-                        max_width=1,
-                    )
-                    cx += 1
+                cx += w + col_gap
 
 
 def _format_cell(value: Any) -> str:
     if value is None:
         return "NULL"
+    if isinstance(value, float):
+        return f"{value:.2f}" if abs(value) < 1_000_000 else f"{value:g}"
     if isinstance(value, (bytes, bytearray, memoryview)):
         raw = bytes(value)
         if len(raw) <= 8:

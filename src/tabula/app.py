@@ -33,7 +33,7 @@ from tabula.patterns.command import (
 from tabula.patterns.factory import ModalFactory, PanelFactory
 from tabula.patterns.strategy import ExportStrategyRegistry
 from tabula.ui.keymap import ESCAPE_SEQUENCE_MAP, Action, KeyMap, normalize_curses_key
-from tabula.ui.layout import LayoutEngine
+from tabula.ui.layout import LayoutEngine, LayoutRects
 from tabula.ui.renderer import SafeRenderer
 from tabula.ui.theme import ColorRole, Theme, list_themes
 from tabula.ui.widgets.base import CompositeWidget
@@ -105,6 +105,8 @@ class TabulaApp:
 
         self._active_modal: Modal | None = None
         self._modal_callback: ModalCallback | None = None
+        self._last_layout: LayoutRects | None = None
+        self._last_pill_hitboxes: list[tuple[int, int, int, str, str]] = []
 
         self.refresh_schema(auto_select=True)
 
@@ -188,6 +190,7 @@ class TabulaApp:
                 details = self.repository.get_table_details(obj.name)
                 self.state.set_selected_object(obj, details)
                 if reload_grid:
+                    self.state.grid.source_table = obj.name
                     if reset_page:
                         self.state.grid.page = 0
                         self.state.grid.sort_col = None
@@ -232,9 +235,10 @@ class TabulaApp:
     # --- Rendering ---
 
     def render_frame(self, renderer: SafeRenderer) -> None:
-        """Render one complete frame with btop closed junctions onto ``renderer``."""
+        """Render one complete frame with btop cards onto ``renderer``."""
         height, width = renderer.sync_size()
         layout = self.layout_engine.compute(height, width, self.state.zoomed_panel)
+        self._last_layout = layout
         renderer.clear()
 
         self.top_bar.render(renderer, layout.top_bar)
@@ -296,13 +300,234 @@ class TabulaApp:
         if self._active_modal is not None:
             self._active_modal.render(renderer, layout)
 
+        self._last_pill_hitboxes = list(renderer.pill_hitboxes)
         renderer.flush()
 
     # --- Event Dispatch ---
 
+    def handle_mouse(self, y: int, x: int, bstate: int) -> None:
+        """Handle mouse left-clicks, double-clicks, and scroll wheel across panels, records, pills, and modals."""
+        # Active modal captures all mouse events first
+        if self._active_modal is not None:
+            result = self._active_modal.handle_mouse(y, x, bstate)
+            if result is not None:
+                cb = self._modal_callback
+                self.close_modal()
+                if cb is not None:
+                    cb(result)
+            return
+
+        is_left = bool(
+            bstate
+            & (curses.BUTTON1_CLICKED | curses.BUTTON1_PRESSED | curses.BUTTON1_DOUBLE_CLICKED)
+        )
+        is_double = bool(bstate & curses.BUTTON1_DOUBLE_CLICKED)
+        is_wheel_up = bool(bstate & getattr(curses, "BUTTON4_PRESSED", 0))
+        is_wheel_down = bool(bstate & getattr(curses, "BUTTON5_PRESSED", 0))
+
+        # Top bar click on Theme badge
+        if is_left and self.top_bar.hit_test_theme(y, x):
+            self._open_theme_picker()
+            return
+
+        # Clickable btop border pills (tabs & action buttons on card borders)
+        if is_left and self._handle_pill_click(y, x):
+            return
+
+        layout = self._last_layout
+        if layout is None or layout.too_small:
+            return
+
+        # Determine which visible card contains (y, x)
+        clicked_panel: PanelId | None = None
+        for pid in (PanelId.SCHEMA, self.state.top_right_panel, PanelId.GRID):
+            rect = layout.rect_for_panel(pid, self.state.top_right_panel)
+            if rect is not None and not rect.is_empty:
+                if self.state.zoomed_panel is not None and pid != self.state.zoomed_panel:
+                    continue
+                if rect.y <= y < rect.bottom and rect.x <= x < rect.right:
+                    clicked_panel = pid
+                    break
+
+        if clicked_panel is None:
+            return
+
+        if clicked_panel == PanelId.SCHEMA:
+            if is_wheel_up:
+                self.schema_widget.move_cursor(-3)
+                return
+            if is_wheel_down:
+                self.schema_widget.move_cursor(3)
+                return
+            if is_left:
+                self.state.set_active_panel(PanelId.SCHEMA)
+                row_idx = self.schema_widget.hit_test_row(y, x)
+                if row_idx is not None:
+                    self.schema_widget.set_cursor(row_idx)
+                    self._handle_schema_action(Action.ACTIVATE)
+            return
+
+        if clicked_panel == PanelId.SQL:
+            if is_wheel_up:
+                tab = self.state.active_sql_tab
+                tab.cursor_row = max(0, tab.cursor_row - 3)
+                return
+            if is_wheel_down:
+                tab = self.state.active_sql_tab
+                tab.cursor_row = min(len(tab.lines) - 1, tab.cursor_row + 3)
+                return
+            if is_left:
+                hit = self.sql_widget.hit_test(y, x)
+                self.state.set_active_panel(PanelId.SQL)
+                if hit is not None:
+                    kind, idx1, idx2 = hit
+                    if kind == "popup":
+                        self.sql_widget.accept_autocomplete_index(idx1)
+                    elif kind == "tab":
+                        self.sql_widget.autocomplete.close()
+                        self.state.active_sql_tab_index = idx1
+                    elif kind == "code":
+                        self.sql_widget.autocomplete.close()
+                        tab = self.state.active_sql_tab
+                        tab.cursor_row = idx1
+                        tab.cursor_col = idx2
+                        tab.clear_selection()
+            return
+
+        if clicked_panel == PanelId.INSPECTOR:
+            if is_wheel_up:
+                self.inspector_widget.scroll(-3)
+                return
+            if is_wheel_down:
+                self.inspector_widget.scroll(3)
+                return
+            if is_left:
+                self.state.set_active_panel(PanelId.INSPECTOR)
+                subtab = self.inspector_widget.hit_test_subtab(y, x)
+                if subtab is not None:
+                    self.state.inspector_tab = subtab
+                    self.state.inspector_scroll = 0
+            return
+
+        if clicked_panel == PanelId.GRID:
+            if is_wheel_up:
+                self.grid_widget.move_cursor(-3, 0)
+                return
+            if is_wheel_down:
+                self.grid_widget.move_cursor(3, 0)
+                return
+            if is_left:
+                self.state.set_active_panel(PanelId.GRID)
+                hit = self.grid_widget.hit_test(y, x)
+                if hit is not None:
+                    kind, idx1, idx2 = hit
+                    if kind == "header":
+                        self.state.grid.cursor_col = idx1
+                        self._cycle_sort_column()
+                    elif kind == "cell":
+                        self.state.grid.cursor_row = idx1
+                        self.state.grid.cursor_col = idx2
+                        if is_double:
+                            self._handle_grid_action(Action.ACTIVATE)
+            return
+
+    def _handle_pill_click(self, y: int, x: int) -> bool:
+        """Execute the action corresponding to a clicked btop border pill."""
+        for py, x1, x2, hk, raw_lbl in self._last_pill_hitboxes:
+            if y != py or not (x1 <= x <= x2):
+                continue
+            lbl = raw_lbl.strip().lower()
+            if hk == "1" and lbl == "schema":
+                self.state.set_active_panel(PanelId.SCHEMA)
+                return True
+            if hk == "2" and lbl == "sql":
+                self.state.set_active_panel(PanelId.SQL)
+                return True
+            if hk == "3" and lbl == "grid":
+                self.state.set_active_panel(PanelId.GRID)
+                return True
+            if hk == "4" and lbl == "inspector":
+                self.state.set_active_panel(PanelId.INSPECTOR)
+                return True
+            if hk == "z" and lbl == "zoom":
+                self.state.toggle_zoom()
+                return True
+            if hk == "v" and lbl == "info":
+                self.state.set_active_panel(PanelId.GRID)
+                self._open_record_viewer()
+                return True
+            if hk == "e" and lbl == "edit":
+                self.state.set_active_panel(PanelId.GRID)
+                self._open_cell_editor()
+                return True
+            if hk == "a" and lbl == "add":
+                self.state.set_active_panel(PanelId.GRID)
+                self._stage_new_row()
+                return True
+            if hk == "d" and lbl == "del":
+                self.state.set_active_panel(PanelId.GRID)
+                self._toggle_delete_row()
+                return True
+            if hk == "c" and lbl.startswith("commit"):
+                self._open_commit_preview()
+                return True
+            if hk == "s" and lbl == "sort":
+                self.state.set_active_panel(PanelId.GRID)
+                self._cycle_sort_column()
+                return True
+            if hk == "/" and lbl == "filter":
+                self.state.set_active_panel(PanelId.GRID)
+                self._open_filter_modal()
+                return True
+            if hk == "x" and lbl == "export":
+                self._open_export_modal()
+                return True
+            if hk == "^↵" and lbl == "run":
+                self.state.set_active_panel(PanelId.SQL)
+                self._execute_active_sql()
+                return True
+            if hk == "^Space" and lbl == "complete":
+                self.state.set_active_panel(PanelId.SQL)
+                self._trigger_sql_smart_autocomplete()
+                return True
+            if hk == "^L" and lbl == "fields":
+                self.state.set_active_panel(PanelId.SQL)
+                self._trigger_sql_field_autocomplete()
+                return True
+            if hk == "^F" and lbl == "find":
+                self.state.set_active_panel(PanelId.SQL)
+                self._open_sql_find()
+                return True
+            if hk == "^H" and lbl == "repl":
+                self.state.set_active_panel(PanelId.SQL)
+                self._open_sql_replace()
+                return True
+            if hk == "↵" and lbl == "open":
+                self.state.set_active_panel(PanelId.SCHEMA)
+                self._handle_schema_action(Action.ACTIVATE)
+                return True
+            if hk == "i" and lbl == "int":
+                self._handle_schema_action(Action.TOGGLE_INTERNAL_TABLES)
+                return True
+            if hk == "r" and lbl == "sync":
+                self.refresh_schema()
+                self.state.set_status("Refreshed schema and active data.")
+                return True
+            if hk == "I" and lbl == "integrity":
+                self._run_integrity_check()
+                return True
+        return False
+
     def handle_key(self, key: int) -> None:
         """Process a single curses key code (or decoded synthetic extended key)."""
         if key in (-1, curses.KEY_RESIZE):
+            return
+        if key == curses.KEY_MOUSE:
+            try:
+                _, mx, my, _, bstate = curses.getmouse()
+            except curses.error:
+                return
+            self.handle_mouse(my, mx, bstate)
             return
 
         # Modal captures all input while open
@@ -739,13 +964,34 @@ class TabulaApp:
     # --- Editing, Staging, Commit, SQL, Export Operations ---
 
     def _open_record_viewer(self) -> None:
-        lines = self.grid_widget.current_record_lines()
-        if not lines:
+        fields = self.grid_widget.current_record_fields()
+        if not fields:
             self.state.set_status("No record selected.")
             return
         row_num = self.state.grid.cursor_row + 1
         src = self.state.grid.source_table or "Query Result"
-        self.open_modal(ModalFactory.create_record_detail(f"Record #{row_num} — {src}", lines))
+        editable = self.state.grid.is_editable and not self.state.read_only
+        modal = ModalFactory.create_record_detail(
+            f"Record #{row_num} — {src}",
+            fields,
+            initial_index=self.state.grid.cursor_col,
+            editable=editable,
+        )
+
+        def on_done(res: ModalResult) -> None:
+            if not res.confirmed or not res.selected_option:
+                return
+            if res.selected_option == "copy" and res.value is not None:
+                self.state.clipboard = res.value
+                self.state.set_status(
+                    f"Copied field '{res.secondary_value or ''}' ({len(res.value)} chars)."
+                )
+            elif res.selected_option == "edit" and res.value is not None:
+                if res.value in self.state.grid.columns:
+                    self.state.grid.cursor_col = self.state.grid.columns.index(res.value)
+                self._open_cell_editor()
+
+        self.open_modal(modal, on_done)
 
     def _require_editable_grid(self) -> bool:
         if self.state.read_only:
@@ -1085,6 +1331,17 @@ class TabulaApp:
             pass
 
         stdscr.keypad(True)
+        try:
+            mouse_mask = (
+                curses.BUTTON1_CLICKED
+                | curses.BUTTON1_DOUBLE_CLICKED
+                | getattr(curses, "BUTTON4_PRESSED", 0)
+                | getattr(curses, "BUTTON5_PRESSED", 0)
+            )
+            curses.mousemask(mouse_mask)
+            curses.mouseinterval(180)
+        except curses.error:
+            pass
         self._set_modify_other_keys(True)
         self.theme.init_curses()
         renderer = SafeRenderer(

@@ -156,8 +156,8 @@ A full-featured multi-tab SQL editor modeled after desktop editors like Notepad+
 Displays both tables and **arbitrary SQL query results** in a navigable grid with **full current-record highlighting**:
 
 - **Current Record Highlight**: The entire active row is highlighted continuously across all columns with a `▸` pointer in the gutter while the active cell stands out further; the header badge displays `Row X/Y`.
-- **Navigation**: `h`/`j`/`k`/`l` or arrows; `0`/`$` (first/last column), `g`/`Home` and `G`/`End` (first/last row), `n`/`p` or `PgDn`/`PgUp` (pages).
-- **Record Viewer (`v` or `Space`)**: Opens a clean vertical `column : value` inspector for the current row—ideal for wide SQL query results.
+- **Keyboard & Mouse Navigation**: `h`/`j`/`k`/`l` or arrows; `0`/`$` (first/last column), `g`/`Home` and `G`/`End` (first/last row), `n`/`p` or `PgDn`/`PgUp` (pages). Full **left-click mouse** (and scroll-wheel) support to focus any card, open tables in Schema, select records/cells in Grid, sort by clicking column headers, trigger border pills (`v info`, `e edit`, `a add`, `d del`, `c commit`, `^↵ run`, etc.), switch SQL/Inspector tabs, and open the Theme Picker from the top bar.
+- **Navigable Record Viewer (`v` or `Space`)**: Opens a 2-column vertical-bar modal (`Field │ Value`) with **cursor navigation** across fields (`↑↓`/`j`/`k` or mouse click), horizontal value scrolling (`←→`), quick copy (`y`), and direct field editing (`e`/`Enter` or double-click).
 - **Sorting & `WHERE` Filtering**: **`s`** cycles `ASC (▲)` -> `DESC (▼)` -> `OFF`; **`/`** sets a `WHERE` filter; **`\`** clears it.
 - **Staging Edits**: **`e`**/`Enter` edits the cell (`Ctrl+N` toggles `NULL`), **`a`** stages `[+]`, **`d`** marks/unmarks `[-]`, **`u`/`U`** Undo/Redo.
 

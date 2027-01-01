@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import curses
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 from tabula.core.state import PanelId, SqlTabState, StateStore
@@ -24,7 +24,7 @@ from tabula.ui.keymap import (
     KEY_SHIFT_RIGHT,
     KEY_SHIFT_UP,
 )
-from tabula.ui.renderer import Rect, SafeRenderer
+from tabula.ui.renderer import BorderPill, Rect, SafeRenderer
 from tabula.ui.theme import ColorRole
 from tabula.ui.widgets.base import Panel
 
@@ -161,12 +161,22 @@ class SqlEditorWidget(Panel):
     def __init__(self, state: StateStore) -> None:
         super().__init__(PanelId.SQL, state)
         self.autocomplete = AutocompletePopup()
+        self._last_inner: Rect | None = None
+        self._last_tab_spans: list[tuple[int, int, int]] = []
+        self._last_popup_inner: Rect | None = None
+        self._last_popup_scroll: int = 0
 
     @property
     def title(self) -> str:
         return "[2] SQL │ [4] Inspector"
 
-    def right_badge(self) -> str:
+    def top_left_pills(self) -> Sequence[BorderPill]:
+        return (
+            BorderPill(hotkey="2", label="sql", active=True),
+            BorderPill(hotkey="4", label="inspector", active=False),
+        )
+
+    def top_right_pills(self) -> Sequence[BorderPill]:
         tab = self._state.active_sql_tab
         mode = (
             "OVR"
@@ -174,7 +184,40 @@ class SqlEditorWidget(Panel):
             else ("EDIT" if self._state.sql_insert_mode else "NAV")
         )
         dirty = "*" if tab.dirty else ""
-        return f"{mode}{dirty} ({self._state.active_sql_tab_index + 1}/{len(self._state.sql_tabs)})"
+        return (
+            BorderPill(hotkey="", label=f"{mode}{dirty}", active=self._state.sql_insert_mode),
+            BorderPill(
+                hotkey="",
+                label=f"{self._state.active_sql_tab_index + 1}/{len(self._state.sql_tabs)}",
+                active=False,
+            ),
+        )
+
+    def bottom_left_pills(self) -> Sequence[BorderPill]:
+        return (
+            BorderPill(hotkey="^↵", label=" run", active=True),
+            BorderPill(hotkey="^Space", label=" complete", active=True),
+            BorderPill(hotkey="^L", label=" fields", active=True),
+            BorderPill(hotkey="^F", label=" find", active=True),
+            BorderPill(hotkey="^H", label=" repl", active=True),
+        )
+
+    def bottom_right_pills(self) -> Sequence[BorderPill]:
+        tab = self._state.active_sql_tab
+        return (
+            BorderPill(
+                hotkey="",
+                label=f"Ln {tab.cursor_row + 1}:{tab.cursor_col + 1}",
+                active=False,
+            ),
+        )
+
+    def scrollbar_metrics(self, inner_height: int) -> tuple[int, int, int] | None:
+        tab = self._state.active_sql_tab
+        editor_h = max(0, inner_height - 2)
+        if editor_h <= 0 or len(tab.lines) <= editor_h:
+            return None
+        return (tab.scroll_row, editor_h, len(tab.lines))
 
     # --- Ctrl+Space Smart Autocomplete (Tables, Views & Columns) ---
 
@@ -1112,6 +1155,40 @@ class SqlEditorWidget(Panel):
 
     # --- Rendering ---
 
+    def accept_autocomplete_index(self, idx: int) -> None:
+        """Accept a specific autocomplete item by index (used by mouse click)."""
+        if 0 <= idx < len(self.autocomplete.filtered):
+            chosen = self.autocomplete.filtered[idx][0]
+            self._apply_completion_text(chosen)
+        self.autocomplete.close()
+
+    def hit_test(self, y: int, x: int) -> tuple[str, int, int] | None:
+        """Map screen coordinates inside SQL editor to popup item, tab index, or code cursor."""
+        if self.autocomplete.active and self._last_popup_inner is not None:
+            pr = self._last_popup_inner
+            if pr.y <= y < pr.bottom and pr.x <= x < pr.right:
+                idx = self._last_popup_scroll + (y - pr.y)
+                if 0 <= idx < len(self.autocomplete.filtered):
+                    return ("popup", idx, 0)
+
+        inner = self._last_inner
+        if inner is None or not (inner.y <= y < inner.bottom and inner.x <= x < inner.right):
+            return None
+
+        if y == inner.y:
+            for tab_idx, x1, x2 in self._last_tab_spans:
+                if x1 <= x <= x2:
+                    return ("tab", tab_idx, 0)
+            return None
+
+        tab = self._state.active_sql_tab
+        gutter_w = 4
+        line_idx = tab.scroll_row + (y - (inner.y + 1))
+        line_idx = max(0, min(line_idx, len(tab.lines) - 1))
+        col_idx = tab.scroll_col + max(0, x - (inner.x + gutter_w))
+        col_idx = max(0, min(col_idx, len(tab.lines[line_idx])))
+        return ("code", line_idx, col_idx)
+
     def _render_content(
         self,
         renderer: SafeRenderer,
@@ -1119,6 +1196,9 @@ class SqlEditorWidget(Panel):
         *,
         focused: bool,
     ) -> None:
+        self._last_inner = inner
+        self._last_tab_spans = []
+        self._last_popup_inner = None
         if inner.height < 2:
             return
 
@@ -1137,12 +1217,14 @@ class SqlEditorWidget(Panel):
                 role=ColorRole.SELECTED if active else ColorRole.MUTED,
                 max_width=inner.right - cur_x,
             )
+            self._last_tab_spans.append((i, cur_x, cur_x + len(label) - 1))
             cur_x += len(label) + 1
 
         tab = self._state.active_sql_tab
         self._clamp_cursor(tab)
 
-        has_footer = inner.height >= 3
+        # Show internal status line only when there is a query execution message (bottom border already shows Ln/Col & hints)
+        has_footer = bool(tab.last_message) and inner.height >= 3
         editor_h = inner.height - 2 if has_footer else inner.height - 1
         editor_y = inner.y + 1
         gutter_w = 4  # " 12 "
@@ -1318,6 +1400,8 @@ class SqlEditorWidget(Panel):
         scroll = 0
         if self.autocomplete.selected_idx >= inner.height:
             scroll = self.autocomplete.selected_idx - inner.height + 1
+        self._last_popup_inner = inner
+        self._last_popup_scroll = scroll
 
         for i in range(inner.height):
             idx = scroll + i

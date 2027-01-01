@@ -1,9 +1,9 @@
-"""Bounds-checked curses rendering layer with btop rounded boxes and closed junctions."""
+"""Bounds-checked curses rendering layer with authentic btop separate rounded cards & border pills."""
 
 from __future__ import annotations
 
 import curses
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -42,8 +42,23 @@ class Rect:
 
 
 @dataclass(frozen=True)
+class BorderPill:
+    """A btop-style segmented pill embedded in a card's top (┐...┌) or bottom (┘...└) border."""
+
+    hotkey: str
+    label: str
+    active: bool = True
+    label_role: ColorRole | None = None
+    hotkey_role: ColorRole | None = None
+
+    @property
+    def text_len(self) -> int:
+        return len(self.hotkey) + len(self.label)
+
+
+@dataclass(frozen=True)
 class BoxChars:
-    """Characters used for panel borders, rounded corners, and closed junctions."""
+    """Characters used for btop rounded cards, pill caps, dividers, and scrollbars."""
 
     tl: str
     tr: str
@@ -56,11 +71,16 @@ class BoxChars:
     t_right: str
     t_left: str
     cross: str
+    # btop top-border pill caps: ┐label┌  and bottom-border pill caps: ┘label└
+    top_pill_l: str
+    top_pill_r: str
+    bot_pill_l: str
+    bot_pill_r: str
+    scroll_thumb: str
     ellipsis: str
     pointer: str
 
 
-# btop-inspired rounded corners with seamless box-drawing junctions
 UNICODE_BOX = BoxChars(
     tl="╭",
     tr="╮",
@@ -73,6 +93,11 @@ UNICODE_BOX = BoxChars(
     t_right="├",
     t_left="┤",
     cross="┼",
+    top_pill_l="┐",
+    top_pill_r="┌",
+    bot_pill_l="┘",
+    bot_pill_r="└",
+    scroll_thumb="┃",
     ellipsis="…",
     pointer="▸",
 )
@@ -89,6 +114,11 @@ ASCII_BOX = BoxChars(
     t_right="+",
     t_left="+",
     cross="+",
+    top_pill_l="]",
+    top_pill_r="[",
+    bot_pill_l="]",
+    bot_pill_r="[",
+    scroll_thumb="#",
     ellipsis="~",
     pointer=">",
 )
@@ -146,7 +176,7 @@ def sanitize_single_line(text: str) -> str:
 
 
 class SafeRenderer:
-    """Safe, clipping-enforced drawing wrapper over a curses window."""
+    """Safe, clipping-enforced drawing wrapper rendering authentic btop-style cards."""
 
     def __init__(
         self,
@@ -159,6 +189,7 @@ class SafeRenderer:
         self._theme = theme
         self._box = ASCII_BOX if ascii_borders else UNICODE_BOX
         self._height, self._width = window.getmaxyx()
+        self.pill_hitboxes: list[tuple[int, int, int, str, str]] = []
 
     @property
     def height(self) -> int:
@@ -182,6 +213,7 @@ class SafeRenderer:
         return self._height, self._width
 
     def clear(self) -> None:
+        self.pill_hitboxes.clear()
         try:
             self._window.erase()
         except curses.error:
@@ -365,6 +397,160 @@ class SafeRenderer:
                     max_width=inner_w,
                 )
 
+    def _draw_pill_row(
+        self,
+        y: int,
+        left_x: int,
+        right_x: int,
+        left_pills: Sequence[BorderPill],
+        right_pills: Sequence[BorderPill],
+        *,
+        cap_l: str,
+        cap_r: str,
+        frame_role: ColorRole,
+        focused: bool,
+    ) -> None:
+        """Render btop-style ┐hotkey label┌ or ┘hotkey label└ pills cleanly on a border line."""
+        # Compute space reserved by right pills first so left & right never collide
+        right_segments: list[tuple[BorderPill, int]] = []
+        cursor_r = right_x
+        for pill in reversed(right_pills):
+            seg_w = pill.text_len + 2  # cap_l + content + cap_r
+            if cursor_r - seg_w < left_x + 4:
+                break
+            cursor_r -= seg_w
+            right_segments.append((pill, cursor_r))
+            cursor_r -= 1  # single border dash between pills
+        right_limit = cursor_r
+
+        # Draw left pills
+        cx = left_x
+        for pill in left_pills:
+            avail = right_limit - cx
+            if avail < 4:
+                break
+            max_content = avail - 2
+            hk = pill.hotkey[:max_content]
+            rem = max_content - len(hk)
+            lbl = self.clip(pill.label, rem) if rem > 0 else ""
+
+            seg_start = cx
+            self.put_str(y, cx, cap_l, role=frame_role, max_width=1)
+            cx += 1
+            if hk:
+                hk_role = pill.hotkey_role or ColorRole.HOTKEY
+                self.put_str(y, cx, hk, role=hk_role, max_width=len(hk), bold=True)
+                cx += len(hk)
+            if lbl:
+                lbl_role = pill.label_role or (
+                    ColorRole.TITLE_ACTIVE
+                    if (pill.active and focused)
+                    else (ColorRole.TITLE if pill.active else ColorRole.MUTED)
+                )
+                self.put_str(
+                    y,
+                    cx,
+                    lbl,
+                    role=lbl_role,
+                    max_width=len(lbl),
+                    bold=pill.active,
+                )
+                cx += len(lbl)
+            self.put_str(y, cx, cap_r, role=frame_role, max_width=1)
+            self.pill_hitboxes.append((y, seg_start, cx, pill.hotkey, pill.label))
+            cx += 2  # leave 1 border line char between pills
+
+        # Draw right pills
+        for pill, rx in right_segments:
+            self.put_str(y, rx, cap_l, role=frame_role, max_width=1)
+            pos = rx + 1
+            if pill.hotkey:
+                hk_role = pill.hotkey_role or ColorRole.HOTKEY
+                self.put_str(y, pos, pill.hotkey, role=hk_role, max_width=len(pill.hotkey), bold=True)
+                pos += len(pill.hotkey)
+            if pill.label:
+                lbl_role = pill.label_role or (ColorRole.TITLE if pill.active else ColorRole.MUTED)
+                self.put_str(
+                    y,
+                    pos,
+                    pill.label,
+                    role=lbl_role,
+                    max_width=len(pill.label),
+                    bold=pill.active and focused,
+                )
+                pos += len(pill.label)
+            self.put_str(y, pos, cap_r, role=frame_role, max_width=1)
+            self.pill_hitboxes.append((y, rx, pos, pill.hotkey, pill.label))
+
+    def draw_btop_card(
+        self,
+        rect: Rect,
+        *,
+        top_left: Sequence[BorderPill] = (),
+        top_right: Sequence[BorderPill] = (),
+        bottom_left: Sequence[BorderPill] = (),
+        bottom_right: Sequence[BorderPill] = (),
+        focused: bool = False,
+        border_role: ColorRole = ColorRole.BORDER,
+        fill_interior: bool = False,
+    ) -> Rect:
+        """Draw an independent btop rounded card with top (┐...┌) and bottom (┘...└) pills."""
+        frame_role = ColorRole.BORDER_ACTIVE if focused else border_role
+        self.draw_box(rect, role=frame_role, fill_interior=fill_interior)
+        if rect.width >= 6:
+            b = self._box
+            if top_left or top_right:
+                self._draw_pill_row(
+                    rect.y,
+                    rect.x + 2,
+                    rect.right - 2,
+                    top_left,
+                    top_right,
+                    cap_l=b.top_pill_l,
+                    cap_r=b.top_pill_r,
+                    frame_role=frame_role,
+                    focused=focused,
+                )
+            if (bottom_left or bottom_right) and rect.height >= 3:
+                self._draw_pill_row(
+                    rect.bottom - 1,
+                    rect.x + 2,
+                    rect.right - 2,
+                    bottom_left,
+                    bottom_right,
+                    cap_l=b.bot_pill_l,
+                    cap_r=b.bot_pill_r,
+                    frame_role=frame_role,
+                    focused=focused,
+                )
+        return rect.inner(1, 1)
+
+    def draw_scrollbar(
+        self,
+        rect: Rect,
+        *,
+        scroll: int,
+        visible: int,
+        total: int,
+        role: ColorRole = ColorRole.BORDER,
+        thumb_role: ColorRole = ColorRole.HOTKEY,
+    ) -> None:
+        """Draw a btop-style vertical scrollbar embedded along a card's right border."""
+        track_h = rect.height - 2
+        if track_h < 3 or total <= visible or visible <= 0:
+            return
+        x = rect.right - 1
+        top_y = rect.y + 1
+        max_scroll = max(1, total - visible)
+        thumb_h = max(1, int(round((visible / total) * track_h)))
+        thumb_h = min(thumb_h, track_h)
+        thumb_pos = int(round((min(scroll, max_scroll) / max_scroll) * (track_h - thumb_h)))
+        for offset in range(track_h):
+            if thumb_pos <= offset < thumb_pos + thumb_h:
+                self.put_str(top_y + offset, x, self._box.scroll_thumb, role=thumb_role, max_width=1)
+            else:
+                self.put_str(top_y + offset, x, self._box.v, role=role, max_width=1)
+
     def draw_titled_box(
         self,
         rect: Rect,
@@ -375,35 +561,14 @@ class SafeRenderer:
         border_role: ColorRole | None = None,
         fill_interior: bool = False,
     ) -> Rect:
-        """Draw a btop-inspired rounded panel box with title and right badge; returns inner Rect."""
-        frame_role = border_role or (ColorRole.BORDER_ACTIVE if focused else ColorRole.BORDER)
-        title_role = ColorRole.TITLE_ACTIVE if focused else ColorRole.TITLE
-        self.draw_box(rect, role=frame_role, fill_interior=fill_interior)
-
-        if rect.width >= 6:
-            title_text = f" {title} "
-            max_title = max(0, rect.width - 4)
-            clipped_title = self.clip(title_text, max_title)
-            self.put_str(
-                rect.y,
-                rect.x + 2,
-                clipped_title,
-                role=title_role,
-                max_width=max_title,
-                bold=focused,
-            )
-
-            if right_badge:
-                badge_text = f" {right_badge} "
-                remaining = rect.width - 4 - len(clipped_title) - 1
-                if remaining >= 4:
-                    clipped_badge = self.clip(badge_text, remaining)
-                    bx = rect.right - 2 - len(clipped_badge)
-                    self.put_str(
-                        rect.y,
-                        bx,
-                        clipped_badge,
-                        role=ColorRole.MUTED if not focused else ColorRole.HEADER,
-                        max_width=len(clipped_badge),
-                    )
-        return rect.inner(1, 1)
+        """Compatibility helper drawing a btop-style titled rounded card (used by modals & tests)."""
+        tl = (BorderPill(hotkey="", label=title, active=True),) if title else ()
+        tr = (BorderPill(hotkey="", label=right_badge, active=False),) if right_badge else ()
+        return self.draw_btop_card(
+            rect,
+            top_left=tl,
+            top_right=tr,
+            focused=focused,
+            border_role=border_role or ColorRole.BORDER,
+            fill_interior=fill_interior,
+        )

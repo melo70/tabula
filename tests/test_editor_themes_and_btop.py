@@ -38,15 +38,22 @@ def _make_demo_app(tmp_path: Path) -> TabulaApp:
     return TabulaApp(cfg, repository=repo)
 
 
-def test_btop_rounded_corners_and_closed_junctions_render(tmp_path: Path) -> None:
+def test_btop_separate_rounded_cards_and_border_pills_render(tmp_path: Path) -> None:
     app = _make_demo_app(tmp_path)
     win = MemoryWindow(height=30, width=110)
     renderer = SafeRenderer(win, app.theme, ascii_borders=False)
     try:
+        # Verify switching tables in Schema loads the newly selected table into Grid
+        users_obj = app.state.schema_tree.find_object("users", "table")
+        assert users_obj is not None
+        app.select_schema_object(users_obj)
+        assert app.state.grid.source_table == "users"
+        assert "username" in app.state.grid.columns
+
         app.render_frame(renderer)
         screen = win.render_text()
-        for glyph in ("╭", "╮", "╰", "╯", "┬", "┴", "├", "┤", "┼", "▸"):
-            assert glyph in screen, f"Expected btop glyph {glyph!r} in rendered frame"
+        for token in ("╭", "╮", "╰", "╯", "┐1schema┌", "┐2sql┌", "┐3grid┌", "┐users┌", "┘", "└", "▸"):
+            assert token in screen, f"Expected btop token {token!r} in rendered frame"
     finally:
         app.close()
 
@@ -289,5 +296,158 @@ def test_sql_notepad_plus_plus_editing_features(tmp_path: Path) -> None:
         app.handle_key(13)
         assert sql_file.exists()
         assert "line3" in sql_file.read_text(encoding="utf-8")
+    finally:
+        app.close()
+
+
+def test_grid_commit_pill_and_navigable_vertical_record_modal(tmp_path: Path) -> None:
+    app = _make_demo_app(tmp_path)
+    win = MemoryWindow(height=30, width=120)
+    renderer = SafeRenderer(win, app.theme, ascii_borders=False)
+    try:
+        users = app.state.schema_tree.find_object("users", "table")
+        assert users is not None
+        app.select_schema_object(users)
+        app.handle_key(ord("3"))  # Focus Grid
+
+        # Bottom border of editable Grid must display the `c commit` pill
+        app.render_frame(renderer)
+        screen = win.render_text()
+        assert "┘c commit└" in screen
+
+        # Stage a new row -> pill updates to `c commit(1)`
+        app.handle_key(ord("a"))
+        app.render_frame(renderer)
+        assert "┘c commit(1)└" in win.render_text()
+        app.handle_key(ord("u"))  # undo staged row
+        app.handle_key(ord("g"))  # jump back to row 0 ('ada')
+
+        # Press 'v' to open navigable vertical-bar RecordDetailModal
+        app.handle_key(ord("v"))
+        assert app.active_modal is not None
+        app.render_frame(renderer)
+        modal_screen = win.render_text()
+        assert "Field" in modal_screen and "Value" in modal_screen
+        assert "│" in modal_screen and "┼" in modal_screen and "┴" in modal_screen
+        assert " : " not in modal_screen
+
+        # Navigate fields with cursor (Down twice -> moves from id to email)
+        from tabula.ui.widgets.modal import RecordDetailModal
+
+        assert isinstance(app.active_modal, RecordDetailModal)
+        assert app.active_modal.selected_field_index == 0
+        app.handle_key(curses.KEY_DOWN)
+        app.handle_key(curses.KEY_DOWN)
+        assert app.active_modal.selected_field_index == 2
+        assert app.active_modal.selected_field is not None
+        assert app.active_modal.selected_field[0] == "email"
+
+        # Copy focused field value with 'y'
+        app.handle_key(ord("y"))
+        assert app.active_modal is None
+        assert app.state.clipboard == "ada@tabula.dev"
+
+        # Re-open, navigate to 'username', press 'e' -> opens Cell Editor on 'username'
+        app.handle_key(ord("v"))
+        app.handle_key(curses.KEY_DOWN)
+        app.handle_key(ord("e"))
+        assert app.active_modal is not None
+        assert "Edit Cell: users.username" in app.active_modal.title
+        app.handle_key(27)
+    finally:
+        app.close()
+
+
+def test_mouse_left_click_across_cards_records_pills_and_modals(tmp_path: Path) -> None:
+    app = _make_demo_app(tmp_path)
+    win = MemoryWindow(height=30, width=120)
+    renderer = SafeRenderer(win, app.theme, ascii_borders=False)
+    try:
+        app.render_frame(renderer)
+
+        # 1. Click 'users' row in Schema Tree -> focuses Schema and loads 'users' into Grid
+        users_idx = next(
+            i for i, r in enumerate(app.schema_widget._rows) if not r.is_category and r.label == "users"
+        )
+        assert app.schema_widget._last_inner is not None
+        click_y = app.schema_widget._last_inner.y + users_idx
+        click_x = app.schema_widget._last_inner.x + 4
+        app.handle_mouse(click_y, click_x, curses.BUTTON1_CLICKED)
+        assert app.state.active_panel == PanelId.SCHEMA
+        assert app.state.grid.source_table == "users"
+
+        # Re-render after loading users so Grid hitboxes reflect users columns/rows
+        app.render_frame(renderer)
+
+        # 2. Click row 2, column 'email' inside Data Grid -> focuses Grid and moves cursor to (1, 2)
+        assert app.grid_widget._last_inner is not None
+        email_span = next(s for s in app.grid_widget._last_col_spans if s[0] == 2)
+        grid_row2_y = app.grid_widget._last_inner.y + 1 + 1  # header + row index 1
+        app.handle_mouse(grid_row2_y, email_span[1] + 1, curses.BUTTON1_CLICKED)
+        assert app.state.active_panel == PanelId.GRID
+        assert app.state.grid.cursor_row == 1
+        assert app.state.grid.cursor_col == 2
+
+        # 3. Click column header 'username' -> sorts Grid by username ASC
+        uname_span = next(s for s in app.grid_widget._last_col_spans if s[0] == 1)
+        app.handle_mouse(app.grid_widget._last_inner.y, uname_span[1] + 1, curses.BUTTON1_CLICKED)
+        assert app.state.grid.sort_col == "username"
+        assert app.state.grid.sort_desc is False
+
+        # 4. Click '4inspector' top pill -> switches top-right card to Inspector
+        insp_pill = next(
+            p for p in app._last_pill_hitboxes if p[3] == "4" and p[4].strip() == "inspector"
+        )
+        app.handle_mouse(insp_pill[0], insp_pill[1] + 2, curses.BUTTON1_CLICKED)
+        assert app.state.active_panel == PanelId.INSPECTOR
+
+        # Render Inspector and click 'DDL' subtab
+        app.render_frame(renderer)
+        from tabula.core.state import InspectorTab
+
+        ddl_span = next(s for s in app.inspector_widget._last_subtab_spans if s[0] == InspectorTab.DDL)
+        app.handle_mouse(app.inspector_widget._last_subtab_y, ddl_span[1] + 1, curses.BUTTON1_CLICKED)
+        assert app.state.inspector_tab == InspectorTab.DDL
+
+        # 5. Click '2sql' top pill -> focuses SQL editor in EDIT mode, then click inside code area
+        sql_pill = next(p for p in app._last_pill_hitboxes if p[3] == "2" and p[4].strip() == "sql")
+        app.handle_mouse(sql_pill[0], sql_pill[1] + 2, curses.BUTTON1_CLICKED)
+        assert app.state.active_panel == PanelId.SQL
+        assert app.state.sql_insert_mode is True
+        app.state.active_sql_tab.set_text("SELECT id, username\nFROM users")
+        app.render_frame(renderer)
+        assert app.sql_widget._last_inner is not None
+        code_y = app.sql_widget._last_inner.y + 2  # row 1 ("FROM users")
+        code_x = app.sql_widget._last_inner.x + 4 + 5  # gutter(4) + col 5
+        app.handle_mouse(code_y, code_x, curses.BUTTON1_CLICKED)
+        assert app.state.active_sql_tab.cursor_row == 1
+        assert app.state.active_sql_tab.cursor_col == 5
+
+        # 6. Click 'v info' pill on Grid bottom border -> opens RecordDetailModal, click field 3, click outside to close
+        v_pill = next(p for p in app._last_pill_hitboxes if p[3] == "v" and p[4].strip() == "info")
+        app.handle_mouse(v_pill[0], v_pill[1] + 1, curses.BUTTON1_CLICKED)
+        assert app.active_modal is not None
+        app.render_frame(renderer)
+        from tabula.ui.widgets.modal import RecordDetailModal
+
+        assert isinstance(app.active_modal, RecordDetailModal)
+        assert app.active_modal._last_body_rect is not None
+        app.handle_mouse(
+            app.active_modal._last_body_rect.y + 3,
+            app.active_modal._last_body_rect.x + 4,
+            curses.BUTTON1_CLICKED,
+        )
+        assert app.active_modal.selected_field_index == 3
+        # Click outside modal (0, 0) -> closes modal cleanly
+        app.handle_mouse(0, 0, curses.BUTTON1_CLICKED)
+        assert app.active_modal is None
+
+        # 7. Click Theme badge on top status bar -> opens ThemePickerModal
+        assert app.top_bar._theme_span is not None
+        ty, tx1, _ = app.top_bar._theme_span
+        app.handle_mouse(ty, tx1 + 1, curses.BUTTON1_CLICKED)
+        assert app.active_modal is not None
+        assert "Theme" in app.active_modal.title
+        app.handle_key(27)
     finally:
         app.close()
