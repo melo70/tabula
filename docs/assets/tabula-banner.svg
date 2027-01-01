@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 176" role="img" aria-label="Tabula — Zero-Dependency SQLite Terminal Browser">
+  <defs>
+    <linearGradient id="banner-amber" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fbbf24"/>
+      <stop offset="100%" stop-color="#f59e0b"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Outer btop card container (crisp on both GitHub Light and Dark themes) -->
+  <rect x="6" y="12" width="668" height="152" rx="24" fill="#09090b" stroke="url(#banner-amber)" stroke-width="3.5"/>
+
+  <!-- Top-left btop border pill -->
+  <rect x="34" y="2" width="96" height="22" rx="7" fill="#f59e0b"/>
+  <text x="82" y="17" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="800" fill="#09090b">3 grid</text>
+
+  <!-- Top-right btop border pill -->
+  <rect x="564" y="2" width="82" height="22" rx="7" fill="#18181b" stroke="#f59e0b" stroke-width="2"/>
+  <text x="605" y="17" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#fbbf24">GPLv3+</text>
+
+  <!-- Embedded #04 Amber Highlight Row icon -->
+  <g transform="translate(34, 34)">
+    <rect x="0" y="0" width="108" height="108" rx="20" fill="#111114" stroke="url(#banner-amber)" stroke-width="3.5"/>
+    <rect x="14" y="17" width="80" height="12" rx="3" fill="#27272a"/>
+    <rect x="14" y="34" width="80" height="12" rx="3" fill="#18181b"/>
+    <rect x="9" y="51" width="90" height="20" rx="5" fill="url(#banner-amber)"/>
+    <polygon points="16,56 24,61 16,66" fill="#09090b"/>
+    <rect x="30" y="58" width="24" height="6" rx="2" fill="#09090b"/>
+    <rect x="60" y="58" width="32" height="6" rx="2" fill="#09090b" opacity="0.68"/>
+    <rect x="14" y="77" width="80" height="12" rx="3" fill="#27272a"/>
+  </g>
+
+  <!-- Wordmark & tagline -->
+  <text x="168" y="84" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="48" font-weight="900" letter-spacing="6" fill="#fafafa">TABULA</text>
+  <text x="170" y="110" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" font-weight="600" fill="#fbbf24">Zero-dependency curses SQLite TUI &amp; Safe Staging Editor</text>
+
+  <!-- Bottom feature pills -->
+  <g transform="translate(168, 122)" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700">
+    <rect x="0" y="0" width="92" height="22" rx="6" fill="#18181b" stroke="#3f3f46" stroke-width="1.5"/>
+    <text x="46" y="15" text-anchor="middle" fill="#e4e4e7">btop cards</text>
+
+    <rect x="102" y="0" width="92" height="22" rx="6" fill="#18181b" stroke="#3f3f46" stroke-width="1.5"/>
+    <text x="148" y="15" text-anchor="middle" fill="#e4e4e7">23 themes</text>
+
+    <rect x="204" y="0" width="106" height="22" rx="6" fill="#18181b" stroke="#3f3f46" stroke-width="1.5"/>
+    <text x="257" y="15" text-anchor="middle" fill="#e4e4e7">NORMAL / VIM</text>
+
+    <rect x="320" y="0" width="114" height="22" rx="6" fill="#18181b" stroke="#3f3f46" stroke-width="1.5"/>
+    <text x="377" y="15" text-anchor="middle" fill="#e4e4e7">Python 3.11+</text>
+  </g>
+</svg>

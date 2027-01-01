@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/tabula-banner.svg" alt="Tabula — Zero-dependency curses SQLite TUI" width="680" />
+</p>
+
 # Tabula
 
 **Tabula** is a zero-dependency SQLite terminal browser and safe staging editor built exclusively on Python's standard library (`curses` + `sqlite3`), combining a dense `btop`-inspired panel layout with DBeaver-style staged editing and SQL commit previews.

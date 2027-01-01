@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/tabula-logo.svg" alt="Tabula Logo" width="110" />
+</p>
+
 # Tabula Documentation / Documentazione Tabula
 
 Complete bilingual documentation for **Tabula** — a zero-dependency Python `curses` SQLite terminal browser and safe staging editor.
