@@ -1,0 +1,6 @@
+include LICENSE
+include README.md
+recursive-include man *.1
+include scripts/install-man.sh
+exclude audit_log.csv
+exclude tabula_specifiche_tecniche_di_progetto.md

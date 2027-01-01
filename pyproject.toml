@@ -3,27 +3,37 @@ requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "tabula"
+name = "tabula-tui"
 version = "1.6.2"
 description = "Zero-dependency curses SQLite TUI browser and safe staging editor"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "GPL-3.0-or-later" }
 authors = [
-    { name = "Tabula Contributors" },
+    { name = "melo70" },
 ]
-keywords = ["sqlite", "tui", "curses", "database", "terminal"]
+keywords = ["sqlite", "tui", "curses", "database", "terminal", "vim", "btop", "cli"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 4 - Beta",
     "Environment :: Console :: Curses",
     "Intended Audience :: Developers",
     "License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: Unix",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Topic :: Database :: Front-Ends",
+    "Topic :: Terminals",
 ]
 dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/melo70/tabula"
+Repository = "https://github.com/melo70/tabula"
+Documentation = "https://github.com/melo70/tabula/blob/main/docs/README.md"
+Issues = "https://github.com/melo70/tabula/issues"
 
 [project.optional-dependencies]
 dev = [

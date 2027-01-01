@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/tabula-banner.svg" alt="Tabula — Zero-dependency curses SQLite TUI" width="680" />
+  <img src="https://raw.githubusercontent.com/melo70/tabula/main/docs/assets/tabula-banner.svg" alt="Tabula — Zero-dependency curses SQLite TUI" width="680" />
 </p>
 
 # Tabula
@@ -25,7 +25,16 @@
 
 ## Quick Start
 
-Run directly from source (no installation required):
+Install from PyPI (recommended with `pipx` or `pip`):
+
+```bash
+pipx install tabula-tui
+# or: pip install tabula-tui
+
+tabula path/to/database.sqlite
+```
+
+Or run directly from source (no installation required):
 
 ```bash
 PYTHONPATH=src python3 -m tabula path/to/database.sqlite
@@ -147,10 +156,10 @@ The first time you enter `[2] SQL`, it always starts in **NORMAL** (Notepad++) m
 
 ## Documentation & Unix/Linux Man Pages
 
-Complete bilingual documentation (with architectural Mermaid diagrams and design pattern walkthroughs) is available in [`docs/`](docs/README.md):
+Complete bilingual documentation (with architectural Mermaid diagrams and design pattern walkthroughs) is available in [`docs/`](https://github.com/melo70/tabula/blob/main/docs/README.md):
 
-- **English**: [User Guide](docs/en/user-guide.md) · [Developer & Architecture Guide](docs/en/developer-guide.md) · [Man Page `tabula(1)`](man/man1/tabula.1)
-- **Italiano**: [Guida Utente](docs/it/guida-utente.md) · [Guida allo Sviluppo e all'Architettura](docs/it/guida-sviluppatore.md) · [Pagina Man `tabula(1)`](man/it/man1/tabula.1)
+- **English**: [User Guide](https://github.com/melo70/tabula/blob/main/docs/en/user-guide.md) · [Developer & Architecture Guide](https://github.com/melo70/tabula/blob/main/docs/en/developer-guide.md) · [Man Page `tabula(1)`](https://github.com/melo70/tabula/blob/main/man/man1/tabula.1)
+- **Italiano**: [Guida Utente](https://github.com/melo70/tabula/blob/main/docs/it/guida-utente.md) · [Guida allo Sviluppo e all'Architettura](https://github.com/melo70/tabula/blob/main/docs/it/guida-sviluppatore.md) · [Pagina Man `tabula(1)`](https://github.com/melo70/tabula/blob/main/man/it/man1/tabula.1)
 
 View or install the Linux/Unix `man` pages:
 
@@ -177,4 +186,4 @@ PYTHONPATH=src pytest -v
 ## License
 
 **Tabula** is free software licensed under the **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)**.
-See the [`LICENSE`](LICENSE) file for the full license text.
+See the [`LICENSE`](https://github.com/melo70/tabula/blob/main/LICENSE) file for the full license text.
