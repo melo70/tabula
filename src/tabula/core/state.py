@@ -193,6 +193,7 @@ class StateStore(Subject):
         self.db_path: str = config.db_path
         self.read_only: bool = config.read_only
         self.theme_name: str = config.theme
+        self.editor_mode: str = config.editor_mode if config.editor_mode in ("standard", "vim") else "standard"
         self.show_internal_tables: bool = config.show_internal_tables
         self.db_metrics: DbMetrics = DbMetrics(
             sqlite_version="3.x",
@@ -214,6 +215,7 @@ class StateStore(Subject):
         self.active_sql_tab_index: int = 0
         self.sql_insert_mode: bool = False
         self.clipboard: str = ""
+        self.clipboard_linewise: bool = False
         self.search_query: str = ""
         self.query_history: list[str] = []
         self.query_history_index: int = -1
@@ -234,8 +236,9 @@ class StateStore(Subject):
         self.active_panel = panel
         if panel in (PanelId.SQL, PanelId.INSPECTOR):
             self.top_right_panel = panel
-        # Focusing [2] SQL immediately enables Notepad++-style typing (Esc exits to NAV mode)
-        self.sql_insert_mode = panel == PanelId.SQL
+        # In standard mode, focusing [2] SQL enters immediate EDIT mode;
+        # in Vim mode, focusing [2] SQL enters Vim NORMAL mode (press i/a/o to insert).
+        self.sql_insert_mode = (panel == PanelId.SQL) and (self.editor_mode != "vim")
         if self.zoomed_panel is not None:
             self.zoomed_panel = panel
         self.notify(PanelFocusEvent(panel_id=panel.value, zoomed=self.zoomed_panel is not None))

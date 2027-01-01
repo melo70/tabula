@@ -8,7 +8,7 @@
 - **btop-inspired dashboard with rounded borders & closed junctions**:
   - Seamless rounded corners (`╭ ╮ ╰ ╯`) and closed shared-border intersections (`┬ ┴ ├ ┤ ┼`) with zero gaps.
   - `[1] Schema`: Collapsible SQLite object tree (Tables, Views, Indexes, Triggers, optional `sqlite_*` internal tables) with row counts.
-  - `[2] SQL`: Notepad++-inspired multi-tab SQL editor with `Ctrl+L` current-table field autocomplete, `Ctrl+Enter` / `F5` query execution (selection or buffer), `Shift+Arrows` selection, `Ctrl+C`/`X`/`V` clipboard, `Ctrl+Z`/`Y` undo/redo, `Ctrl+D` duplicate line, `Ctrl+K` delete line, `Alt+Up`/`Down` move line, `Ctrl+/` comment toggle, `Ctrl+F`/`H`/`G` find/replace/goto, `Ctrl+S`/`O` save/open `.sql`, bracket matching, and auto-indent.
+  - `[2] SQL`: Multi-tab SQL editor supporting **both Standard (Notepad++) mode and optional full Vim modal editing** (`--vim`, `V` toggle, or top-right `V vim`/`V std` pill, saved in `config.json`), with `Ctrl+Space` smart autocomplete, `Ctrl+L` field resolver + `*` expansion, `Ctrl+Enter` / `F5` execution, `Ctrl+D` duplicate line, `Ctrl+K` / `Alt+D` delete line, `Alt+J` join lines, and core Vim motions, counts, operators (`dd`, `yy`, `p`, `cw`, `gcc`, `.`), text objects (`diw`, `ci'`, `di(`), Visual/Visual-Line modes, `/` search, and `:` ex commands.
   - `[3] Grid`: Navigable Data Grid (for tables and SQL query results) with full current-record highlighting (`▸`), Record Viewer (`v`/`Space`), sorting, `WHERE` filtering, and safe in-memory staging (`[+]` INSERT, `[~]` UPDATE, `[-]` DELETE).
   - `[4] Inspector`: PRAGMA metadata tabs for Columns, Indexes, Foreign Keys, Triggers, DDL, plus `PRAGMA integrity_check`.
 - **23 Built-In Color Themes + Persistent Config**: Press `T` for a live-preview Theme Picker (`btop_dark`, `dracula`, `nord`, `gruvbox`, `monokai`, `tokyo_night`, `catppuccin`, `solarized_dark`, `one_dark`, `matrix`, `cyberpunk`, `amber_crt`, `crimson_ember`, `everforest`, `kanagawa`, `rose_pine`, `ayu_mirage`, `github_dark`, `material_ocean`, `palenight`, `synthwave_84`, `cobalt2`, `horizon_dark`) persisted automatically to `~/.config/tabula/config.json`.
@@ -58,6 +58,8 @@ python3 -m tabula [db_path] [options]
   -r, --read-only      Open in strict read-only mode (PRAGMA query_only = ON)
   -t, --theme NAME     Select color theme (overrides saved config)
   --list-themes        List all 23 built-in color themes and exit
+  --editor-mode MODE   SQL editor mode: 'standard' (Notepad++) or 'vim' (overrides config)
+  --vim                Shortcut for --editor-mode vim
   --config PATH        Custom JSON config path (default: ~/.config/tabula/config.json)
   --ascii              Use ASCII box borders instead of btop rounded Unicode borders
   --monochrome         Force monochrome curses attributes
@@ -77,6 +79,7 @@ python3 -m tabula [db_path] [options]
 | `Tab` / `Shift-Tab` | Cycle panels |
 | `z` | Toggle zoom on active panel |
 | `T` | Open Theme Picker (23 themes, live preview, saved to config) |
+| `V` | Toggle SQL Editor mode: **STANDARD** (Notepad++) ↔ **VIM** (saved to config) |
 | `r` | Refresh schema & active table |
 | `I` | Run `PRAGMA integrity_check` |
 | `c` | Open Commit Preview modal |
@@ -92,7 +95,10 @@ python3 -m tabula [db_path] [options]
 - `Space` / `h` / `l`: Collapse/expand category
 - `i`: Toggle internal `sqlite_*` tables
 
-### SQL Editor `[2]` (Notepad++ Features — directly editable on focus)
+### SQL Editor `[2]` — Standard (Notepad++) & Optional Vim Mode
+Toggle anytime via **`V`** (in normal mode), by clicking the **`V std` / `V vim`** pill on `[2] SQL`'s top border, via **`:set vim`** / **`:set std`**, or with **`--vim`** (persisted to `config.json`).
+
+**Standard Mode (Notepad++ — directly editable on focus):**
 - `Esc` / `Alt+1..4`: Exit to panel navigation / jump directly to panels 1–4
 - `Ctrl+Enter` / `F5` / `Ctrl+J` / `Ctrl+R`: Execute selected SQL or full buffer
 - `Ctrl+Space`: Context-aware smart autocomplete for **Tables, Views & Columns** (`FROM ` -> tables/views, `alias.` -> table columns, general -> fields & tables)
@@ -100,10 +106,20 @@ python3 -m tabula [db_path] [options]
 - `Shift+Arrows` / `F8` / `Ctrl+A`: Select text / toggle selection anchor / Select All
 - `Ctrl+C` / `Ctrl+X` / `Ctrl+V`: Copy / Cut / Paste
 - `Ctrl+Z` / `Ctrl+Y`: Editor Undo / Redo
-- `Ctrl+D` / `Ctrl+K` / `Alt+Up`/`Down` / `Ctrl+U`/`Alt+U` / `Ctrl+/`: Duplicate / Delete / Move line / Lower/Uppercase / Toggle `-- ` comment
+- `Ctrl+D` / `Ctrl+K` (or `Alt+D`) / `Alt+J`: **Duplicate line (or selection)** / **Delete current line** / **Join lines**
+- `Alt+Up`/`Down` / `Ctrl+U`/`Alt+U` / `Ctrl+/`: Move line / Lower/Uppercase / Toggle `-- ` comment
 - `Ctrl+F` / `F3` / `Ctrl+H` / `Ctrl+G`: Find / Find Next / Find & Replace All / Go to Line
 - `Ctrl+S` / `Ctrl+O`: Save / Open `.sql` file
 - `Ctrl+N` / `Ctrl+W` / `Alt+Left`/`Right` / `Alt+P`/`N`: New/Close tab, switch tabs, browse query history
+
+**Vim Mode (opt-in modal editing):**
+- **Modes**: `i I a A o O s S C` (Insert) · `v` / `V` (Visual / Visual-Line) · `Esc` (Normal)
+- **Motions & Counts**: `h j k l`, `w b e W B E`, `0 ^ $`, `gg`, `G`, `<N>G`, `%` (matching parens), `f/F/t/T` + `;`/`,`, counts (`3j`, `5dd`, `2yy`), `Ctrl+D`/`U`/`F`/`B`
+- **Operators & Line Ops**: `dd`, `D`, `x`, `X`, `dw`, `cw`, `cc`, `dG`, `dgg`, `yy`/`Y`, `p`/`P` (`yyp` duplicates line!), `r<ch>`, `J`, `>>`/`<<`, `~`, `gcc`, `u` (Undo), `Ctrl+R` (Redo), `.` (dot repeat)
+- **Text Objects**: `diw`, `daw`, `ciw`, `ci'`, `ci"`, `ci(`, `di(`, `yiw`
+- **Visual Actions**: `d`/`x`, `c`, `y`, `>`/`<`, `u`/`U`/`~`, `gc`, `o`, plus **`Ctrl+Enter`** to execute the visual selection
+- **Search & Ex Commands (`:`)**: `/` & `?` search (`n`/`N`/`*`), `:run`, `:w [file]`, `:e <file>`, `:q`, `:qa`, `:tabnew`, `:tabn`, `:tabp`, `:<line>`, `:%s/old/new/g`, `:s/old/new/g`, `:noh`, `:set std`, `:set vim`, `:theme <name>`
+- **SQL & Panel Navigation**: `Ctrl+Enter`/`F5` run, `Ctrl+Space` autocomplete, `Ctrl+L` fields, `Tab`/`Shift-Tab`, `Alt+1..4`, `Ctrl+W h/j/k/l/w`
 
 ### Data Grid `[3]`
 - `h`/`j`/`k`/`l` or Arrows: Navigate records & cells (entire current record highlighted with `▸`)

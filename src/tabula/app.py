@@ -33,7 +33,18 @@ from tabula.patterns.command import (
 )
 from tabula.patterns.factory import ModalFactory, PanelFactory
 from tabula.patterns.strategy import ExportStrategyRegistry
-from tabula.ui.keymap import ESCAPE_SEQUENCE_MAP, Action, KeyMap, normalize_curses_key
+from tabula.ui.keymap import (
+    ESCAPE_SEQUENCE_MAP,
+    KEY_ALT_1,
+    KEY_ALT_2,
+    KEY_ALT_3,
+    KEY_ALT_4,
+    KEY_CTRL_ENTER,
+    KEY_CTRL_SPACE,
+    Action,
+    KeyMap,
+    normalize_curses_key,
+)
 from tabula.ui.layout import LayoutEngine, LayoutRects
 from tabula.ui.renderer import SafeRenderer
 from tabula.ui.theme import ColorRole, Theme, list_themes
@@ -44,6 +55,7 @@ from tabula.ui.widgets.modal import Modal, ModalResult
 from tabula.ui.widgets.schema_tree import SchemaTreeWidget
 from tabula.ui.widgets.sql_editor import SqlEditorWidget
 from tabula.ui.widgets.status_bar import BottomStatusBarWidget, TopStatusBarWidget
+from tabula.ui.widgets.vim_engine import VimMode, VimOutcome
 
 ModalCallback = Callable[[ModalResult], None]
 
@@ -103,6 +115,7 @@ class TabulaApp:
         self.inspector_widget = cast(InspectorWidget, self.panels[PanelId.INSPECTOR])
         self.top_bar = TopStatusBarWidget(self.state)
         self.bottom_bar = BottomStatusBarWidget(self.state)
+        self.bottom_bar.vim_mode_getter = lambda: self.sql_widget.vim.mode.value
 
         self._active_modal: Modal | None = None
         self._modal_callback: ModalCallback | None = None
@@ -124,7 +137,7 @@ class TabulaApp:
         self._active_modal = None
         self._modal_callback = None
 
-    # --- Theme Switching & Persistence ---
+    # --- Theme & Editor Mode Switching & Persistence ---
 
     def apply_theme(self, theme_key: str, *, persist: bool = False) -> None:
         """Apply a built-in theme immediately and optionally persist it to config.json."""
@@ -139,6 +152,34 @@ class TabulaApp:
                     level="warn",
                 )
                 return
+
+    def toggle_editor_mode(self, mode: str | None = None, *, persist: bool = True) -> None:
+        """Switch SQL editor between Standard (Notepad++) and Vim modal editing."""
+        if mode is None:
+            new_mode = "vim" if self.state.editor_mode != "vim" else "standard"
+        else:
+            new_mode = "vim" if mode.lower() == "vim" else "standard"
+
+        self.state.editor_mode = new_mode
+        self.sql_widget.autocomplete.close()
+        if new_mode == "vim":
+            self.sql_widget.vim.reset_to_normal(self.state.active_sql_tab)
+        else:
+            self.sql_widget.vim.reset_to_normal(self.state.active_sql_tab)
+            self.state.sql_insert_mode = self.state.active_panel == PanelId.SQL
+
+        if persist:
+            try:
+                self.config_store.update(editor_mode=new_mode)
+            except OSError as exc:
+                self.state.set_status(
+                    f"Editor mode set to {new_mode.upper()}, but failed to save config: {exc}",
+                    level="warn",
+                )
+                return
+
+        label = "VIM (i:Insert, Esc:Normal, :cmd, /find)" if new_mode == "vim" else "STANDARD (Notepad++: ^D dup, ^K del, Alt+J join)"
+        self.state.set_status(f"SQL Editor mode: {label}", level="success")
 
     # --- Data & Schema Loading ---
 
@@ -380,7 +421,10 @@ class TabulaApp:
                 return
             if is_left:
                 hit = self.sql_widget.hit_test(y, x)
-                self.state.set_active_panel(PanelId.SQL)
+                if self.state.active_panel != PanelId.SQL:
+                    self.state.set_active_panel(PanelId.SQL)
+                    if self.state.editor_mode == "vim":
+                        self.sql_widget.vim.reset_to_normal(self.state.active_sql_tab)
                 if hit is not None:
                     kind, idx1, idx2 = hit
                     if kind == "popup":
@@ -498,6 +542,10 @@ class TabulaApp:
                 self.state.set_active_panel(PanelId.SQL)
                 self._execute_active_sql()
                 return True
+            if hk == "V" and lbl in ("vim", "std"):
+                self.state.set_active_panel(PanelId.SQL)
+                self.toggle_editor_mode(persist=True)
+                return True
             if hk == "^Space" and lbl == "complete":
                 self.state.set_active_panel(PanelId.SQL)
                 self._trigger_sql_smart_autocomplete()
@@ -505,6 +553,40 @@ class TabulaApp:
             if hk == "^L" and lbl == "fields":
                 self.state.set_active_panel(PanelId.SQL)
                 self._trigger_sql_field_autocomplete()
+                return True
+            if hk == "^D" and lbl == "dup":
+                self.state.set_active_panel(PanelId.SQL)
+                self.sql_widget.handle_insert_key(4)
+                return True
+            if hk == "^K" and lbl == "del":
+                self.state.set_active_panel(PanelId.SQL)
+                self.sql_widget.handle_insert_key(11)
+                return True
+            if hk == ":" and lbl == "cmd":
+                self.state.set_active_panel(PanelId.SQL)
+                if self.state.editor_mode == "vim":
+                    self.sql_widget.vim.reset_to_normal(self.state.active_sql_tab)
+                    self.sql_widget.handle_vim_key(ord(":"))
+                return True
+            if hk == "i" and lbl == "ins":
+                self.state.set_active_panel(PanelId.SQL)
+                if self.state.editor_mode == "vim":
+                    self.sql_widget.vim.enter_insert(self.state.active_sql_tab)
+                return True
+            if hk == "dd" and lbl == "del":
+                self.state.set_active_panel(PanelId.SQL)
+                if self.state.editor_mode == "vim":
+                    self.sql_widget.vim.reset_to_normal(self.state.active_sql_tab)
+                    self.sql_widget.handle_vim_key(ord("d"))
+                    self._apply_vim_outcome(self.sql_widget.handle_vim_key(ord("d")))
+                return True
+            if hk == "yyp" and lbl == "dup":
+                self.state.set_active_panel(PanelId.SQL)
+                if self.state.editor_mode == "vim":
+                    self.sql_widget.vim.reset_to_normal(self.state.active_sql_tab)
+                    self.sql_widget.handle_vim_key(ord("y"))
+                    self.sql_widget.handle_vim_key(ord("y"))
+                    self._apply_vim_outcome(self.sql_widget.handle_vim_key(ord("p")))
                 return True
             if hk == "^F" and lbl == "find":
                 self.state.set_active_panel(PanelId.SQL)
@@ -557,7 +639,12 @@ class TabulaApp:
             if self.sql_widget.handle_autocomplete_key(key):
                 return
 
-        # SQL editor edit mode (direct Notepad++-style typing + shortcuts)
+        # SQL editor VIM modal mode
+        if self.state.active_panel == PanelId.SQL and self.state.editor_mode == "vim":
+            self._handle_sql_vim_key(key)
+            return
+
+        # SQL editor standard edit mode (direct Notepad++-style typing + shortcuts)
         if self.state.active_panel == PanelId.SQL and self.state.sql_insert_mode:
             action = self.keymap.resolve(key, PanelId.SQL, sql_insert_mode=True)
             if action == Action.EXIT_EDIT_MODE:
@@ -639,6 +726,9 @@ class TabulaApp:
             return
         if action == Action.OPEN_THEME_PICKER:
             self._open_theme_picker()
+            return
+        if action == Action.TOGGLE_EDITOR_MODE:
+            self.toggle_editor_mode(persist=True)
             return
         if action == Action.FOCUS_SCHEMA:
             self.state.set_active_panel(PanelId.SCHEMA)
@@ -839,6 +929,131 @@ class TabulaApp:
             self.inspector_widget.scroll(8)
         elif action == Action.HOME:
             self.state.inspector_scroll = 0
+
+    # --- SQL Editor Vim Mode Dispatch ---
+
+    def _handle_sql_vim_key(self, key: int) -> None:
+        vim = self.sql_widget.vim
+        tab = self.state.active_sql_tab
+
+        # Global Alt+1..4 panel jumps always work in Vim mode
+        alt_panels = {
+            KEY_ALT_1: PanelId.SCHEMA,
+            KEY_ALT_2: PanelId.SQL,
+            KEY_ALT_3: PanelId.GRID,
+            KEY_ALT_4: PanelId.INSPECTOR,
+        }
+        if key in alt_panels:
+            vim.reset_to_normal(tab)
+            self.state.set_active_panel(alt_panels[key])
+            return
+
+        if key == 17:  # Ctrl+Q always quits cleanly
+            self._request_quit()
+            return
+
+        if key == curses.KEY_F1:
+            self.open_modal(ModalFactory.create_help())
+            return
+
+        # Execution & completion shortcuts work seamlessly in Vim NORMAL, VISUAL, and INSERT modes
+        if vim.mode not in (VimMode.COMMAND, VimMode.SEARCH):
+            if key in (KEY_CTRL_ENTER, curses.KEY_F5):
+                self._execute_active_sql()
+                return
+            if key in (0, KEY_CTRL_SPACE):
+                self._trigger_sql_smart_autocomplete()
+                return
+            if key == 12:  # Ctrl+L
+                self._trigger_sql_field_autocomplete()
+                return
+
+        if vim.mode == VimMode.INSERT:
+            if key == 27:  # Esc returns to Vim NORMAL mode (stays in SQL panel)
+                vim.reset_to_normal(tab)
+                self.state.set_status("-- NORMAL --")
+                return
+            if key == 19:  # Ctrl+S
+                self._open_sql_save()
+                return
+            if key == 15:  # Ctrl+O
+                self._open_sql_load()
+                return
+            self.sql_widget.handle_insert_key(key)
+            return
+
+        outcome = self.sql_widget.handle_vim_key(key)
+        self._apply_vim_outcome(outcome)
+
+    def _apply_vim_outcome(self, outcome: VimOutcome) -> None:
+        if outcome.message:
+            self.state.set_status(outcome.message)
+        sig = outcome.signal
+        if not sig:
+            return
+        arg = outcome.arg or ""
+        if sig == "execute_sql":
+            self._execute_active_sql()
+        elif sig == "save_file":
+            if arg:
+                self._save_sql_to_path(arg)
+            else:
+                self._open_sql_save()
+        elif sig == "open_file":
+            if arg:
+                self._load_sql_from_path(arg)
+            else:
+                self._open_sql_load()
+        elif sig == "close_tab":
+            self.state.close_active_sql_tab()
+            self.state.set_status("Closed SQL tab.")
+        elif sig == "new_tab":
+            self.state.add_sql_tab()
+            self.state.set_status(f"Opened {self.state.active_sql_tab.title}.")
+        elif sig == "next_tab":
+            self.state.switch_sql_tab(1)
+        elif sig == "prev_tab":
+            self.state.switch_sql_tab(-1)
+        elif sig == "focus_panel":
+            try:
+                self.state.set_active_panel(PanelId(arg))
+            except ValueError:
+                pass
+        elif sig == "cycle_panel":
+            self.state.cycle_panel(reverse=(arg == "prev"))
+        elif sig == "set_editor_mode":
+            self.toggle_editor_mode(arg, persist=True)
+        elif sig == "set_theme":
+            try:
+                self.apply_theme(arg, persist=True)
+                self.state.set_status(f"Theme '{self.theme.display_name}' applied.", level="success")
+            except KeyError:
+                self.state.set_status(f"Unknown theme: '{arg}'. Press T to pick.", level="warn")
+        elif sig == "quit_app":
+            self._request_quit()
+
+    def _save_sql_to_path(self, path_str: str) -> None:
+        tab = self.state.active_sql_tab
+        try:
+            out = Path(path_str).expanduser()
+            out.write_text(tab.text + "\n", encoding="utf-8")
+            tab.file_path = str(out)
+            tab.title = out.name
+            tab.dirty = False
+            self.state.set_status(f"Saved SQL to {out}.", level="success")
+        except OSError as exc:
+            self.open_modal(ModalFactory.create_error("Save Failed", str(exc)))
+
+    def _load_sql_from_path(self, path_str: str) -> None:
+        try:
+            src = Path(path_str).expanduser()
+            content = src.read_text(encoding="utf-8")
+            tab = self.state.add_sql_tab(content, title=src.name)
+            tab.file_path = str(src)
+            tab.dirty = False
+            self.state.set_status(f"Opened {src}.", level="success")
+        except OSError as exc:
+            self.open_modal(ModalFactory.create_error("Open Failed", str(exc)))
 
     # --- SQL Editor Notepad++ Actions ---
 
@@ -1210,7 +1425,7 @@ class TabulaApp:
 
     def _execute_active_sql(self) -> None:
         tab = self.state.active_sql_tab
-        sql = tab.execution_sql()
+        sql = self.sql_widget.execution_sql()
         if not sql:
             self.state.set_status("SQL buffer is empty.", level="warn")
             return

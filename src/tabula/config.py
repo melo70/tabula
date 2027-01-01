@@ -35,6 +35,7 @@ class UserPreferences:
     """Persistent user preferences serialized to ``config.json``."""
 
     theme: str = "btop_dark"
+    editor_mode: str = "standard"  # "standard" | "vim"
     ascii_borders: bool = False
     monochrome: bool = False
     page_size: int = 50
@@ -44,6 +45,7 @@ class UserPreferences:
     def to_dict(self) -> dict[str, Any]:
         return {
             "theme": self.theme,
+            "editor_mode": self.editor_mode,
             "ascii_borders": self.ascii_borders,
             "monochrome": self.monochrome,
             "page_size": self.page_size,
@@ -55,6 +57,8 @@ class UserPreferences:
     def from_dict(cls, data: dict[str, Any]) -> UserPreferences:
         defaults = cls()
         theme = str(data.get("theme", defaults.theme))
+        raw_mode = str(data.get("editor_mode", defaults.editor_mode)).strip().lower()
+        editor_mode = raw_mode if raw_mode in ("standard", "vim") else defaults.editor_mode
         ascii_borders = bool(data.get("ascii_borders", defaults.ascii_borders))
         monochrome = bool(data.get("monochrome", defaults.monochrome))
         try:
@@ -68,6 +72,7 @@ class UserPreferences:
         show_internal = bool(data.get("show_internal_tables", defaults.show_internal_tables))
         return cls(
             theme=theme,
+            editor_mode=editor_mode,
             ascii_borders=ascii_borders,
             monochrome=monochrome,
             page_size=page_size,
@@ -121,6 +126,7 @@ class AppConfig:
     db_path: str = ":memory:"
     read_only: bool = False
     theme: str = "btop_dark"
+    editor_mode: str = "standard"  # "standard" | "vim"
     ascii_borders: bool = False
     monochrome: bool = False
     page_size: int = 50

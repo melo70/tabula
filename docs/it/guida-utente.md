@@ -130,26 +130,43 @@ Mostra tutti gli oggetti letti da `sqlite_master` divisi in quattro categorie ri
 - **`i`**: mostra/nasconde gli oggetti interni `sqlite_*`.
 - **`r`**: ricarica schema e dati dal database.
 
-### `[2]` Editor SQL Multi-Tab (Funzionalità stile Notepad++)
+### `[2]` Editor SQL Multi-Tab (Modalità Standard Notepad++ & Modalità Vim)
 
-Un vero editor multi-scheda per scrivere, formattare ed eseguire query SQLite con la produttività di un editor desktop come Notepad++:
+Un vero editor multi-scheda per scrivere, formattare ed eseguire query SQLite con **due modalità selezionabili dall'utente** e salvate automaticamente in `~/.config/tabula/config.json`:
 
-- **Scrittura immediata stile Notepad++**: non appena focalizzi `[2] SQL` (con `2` o `Tab`), l'editor è **subito pronto alla scrittura** (`EDIT`), con evidenziazione di keyword SQL, stringhe, numeri e commenti `--`, **auto-indentazione** su `Enter`, **bracket matching** su `(` e `)`, `INS`/`OVR` (`Insert`), barra di stato `Ln X, Col Y` e `*` di modifica. Premi **`Esc`** per passare alla navigazione tra pannelli (`NAV`), oppure usa **`Alt+1..4`** per saltare direttamente a qualsiasi pannello senza uscire dall'editor.
-- **Autocompletamento intelligente con `Ctrl+Space` (Tabelle, Viste e Campi)**:
+- **Cambio modalità in qualsiasi momento**: premi **`V`** (maiuscola) fuori dall'inserimento, clicca sulla pillola **`V std` / `V vim`** sul bordo in alto a destra di `[2] SQL`, usa **`:set vim`** / **`:set std`** in Vim, oppure avvia con **`--vim`** (`--editor-mode vim`).
+- **Autocompletamento intelligente con `Ctrl+Space` (Tabelle, Viste e Campi)** *(attivo in entrambe le modalità)*:
   - Dopo `FROM`, `JOIN`, `UPDATE`, `INTO`: suggerisce tutte le **tabelle e viste** del database con conteggio righe.
   - Dopo `tabella.` o `alias.` (es. `c.` o `customers.`): suggerisce solo i **campi** di quella tabella con tipo e badge `PK`/`NN`.
   - In tutti gli altri contesti (`SELECT`, `WHERE`, `ORDER BY`, ecc.): suggerisce sia i **campi della tabella attiva** sia tutte le **tabelle/viste**, filtrati dal vivo mentre scrivi (`Enter` inserisce, `Ctrl+A` inserisce tutti i campi, `Esc` chiude).
-- **Risoluzione campi tabella con `Ctrl+L` (+ espansione `*`)**:
+- **Risoluzione campi tabella con `Ctrl+L` (+ espansione `*`)** *(attivo in entrambe le modalità)*:
   - Risolve direttamente i campi della tabella corrente (o di quella referenziata in SQL).
   - **Bonus**: se il cursore si trova su `*` (es. `SELECT *| FROM customers`), `Ctrl+L` espande automaticamente `*` nella lista completa delle colonne (`id, full_name, email, ...`)!
-- **Esecuzione con `Ctrl+Enter`** (e alias `F5` / `Ctrl+J` / `Ctrl+R`):
-  - Tabula abilita automaticamente `modifyOtherKeys` così che `Ctrl+Enter` venga riconosciuto distintamente da `Enter` nei terminali moderni. Se c'è testo selezionato esegue **solo la selezione**, altrimenti l'intero buffer.
-- **Scorciatoie stile Notepad++**:
-  - **Selezione**: `Shift+Frecce`, `Shift+Home`/`End`, `F8` (ancora manuale), `Ctrl+A` (Seleziona tutto).
-  - **Appunti**: `Ctrl+C` (Copia), `Ctrl+X` (Taglia), `Ctrl+V` (Incolla).
-  - **Undo / Redo editor**: `Ctrl+Z` / `Ctrl+Y`.
-  - **Righe, testo e blocchi**: `Ctrl+D` (Duplica riga/selezione), `Ctrl+K` (Elimina riga), `Alt+Su`/`Giù` (Sposta riga), `Ctrl+U`/`Alt+U` (minuscolo/MAIUSCOLO), `Ctrl+/` (Commenta/decommenta `-- `), `Tab`/`Shift-Tab` (Indenta/deindenta anche multi-riga), `Ctrl+Sinistra`/`Destra` (Salto per parola).
-  - **Cerca, Sostituisci, Tab e File**: `Ctrl+F` (Trova), `F3` (Trova successivo), `Ctrl+H`/`F4` (Trova e Sostituisci tutto), `Ctrl+G` (Vai alla riga), `Ctrl+S`/`Ctrl+O` (Salva/Apri `.sql`), `Ctrl+N`/`Ctrl+W` (Nuovo/Chiudi tab), `Alt+Sinistra`/`Destra` (Cambia tab), `Alt+P`/`Alt+N` (Cronologia query).
+- **Esecuzione con `Ctrl+Enter`** (e alias `F5`, o `:run` in Vim):
+  - Tabula abilita automaticamente `modifyOtherKeys` così che `Ctrl+Enter` venga riconosciuto distintamente da `Enter` nei terminali moderni. Se c'è testo selezionato (anche in modalità Vim Visual `v`/`V`) esegue **solo la selezione**, altrimenti l'intero buffer.
+
+#### Modalità Standard (Notepad++)
+Non appena focalizzi `[2] SQL`, l'editor è **subito pronto alla scrittura** (`EDIT`), con evidenziazione sintattica SQL, auto-indentazione, bracket matching su `(` / `)`, `INS`/`OVR` (`Insert`), barra `Ln X:Y` e pillole cliccabili (`^D dup`, `^K del`, ecc.):
+- **Righe rapide**: **`Ctrl+D`** (Duplica riga corrente o selezione), **`Ctrl+K`** o **`Alt+D`** (Cancella riga corrente), **`Alt+J`** (Unisci riga corrente con la successiva), **`Alt+Su`/`Giù`** (Sposta riga).
+- **Selezione e Appunti**: `Shift+Frecce`, `Shift+Home`/`End`, `F8` (ancora manuale), `Ctrl+A` (Seleziona tutto), `Ctrl+C` (Copia), `Ctrl+X` (Taglia), `Ctrl+V` (Incolla).
+- **Undo / Redo e Testo**: `Ctrl+Z` / `Ctrl+Y`, `Ctrl+U`/`Alt+U` (minuscolo/MAIUSCOLO), `Ctrl+/` (Commenta/decommenta `-- `), `Tab`/`Shift-Tab` (Indenta/deindenta), `Ctrl+Sinistra`/`Destra` (Salto per parola).
+- **Cerca, Sostituisci, Tab e File**: `Ctrl+F` (Trova), `F3` (Trova successivo), `Ctrl+H`/`F4` (Trova e Sostituisci tutto), `Ctrl+G` (Vai alla riga), `Ctrl+S`/`Ctrl+O` (Salva/Apri `.sql`), `Ctrl+N`/`Ctrl+W` (Nuovo/Chiudi tab), `Alt+Sinistra`/`Destra` (Cambia tab), `Alt+P`/`Alt+N` (Cronologia query).
+
+#### Modalità Vim (Modale)
+Quando attiva, focalizzare `[2] SQL` entra in **`NORMAL`** mode con supporto completo ai principali comandi Vim:
+
+| Categoria | Comandi supportati |
+|---|---|
+| **Modalità** | `i` `I` `a` `A` `o` `O` `s` `S` `C` (Insert) · `v` (Visual) · `V` (Visual Line) · `Esc` (torna a Normal) |
+| **Movimenti** | `h j k l` · `w b e W B E` · `0` `^` `$` · `gg` `G` `<N>G` · `%` (parentesi) · `f/F/t/T` + `;`/`,` |
+| **Contatori & Scroll** | Prefissi numerici (`3j`, `5dd`, `2yy`, `10G`) · `Ctrl+D`/`Ctrl+U` (mezza pagina) · `Ctrl+F`/`Ctrl+B` |
+| **Modifica & Righe** | `dd` (elimina riga), `D`, `x`, `X`, `dw`, `cw`, `cc`, `dG`, `dgg`, `yy`/`Y`, `p`/`P` (`yyp` duplica riga!), `r<ch>`, `J`, `>>`/`<<`, `~`, `gcc` |
+| **Text Objects** | `diw`, `daw`, `ciw`, `yiw`, `ci'`, `ca'`, `ci"`, `di(`, `da(` (parola, apici, parentesi) |
+| **Undo / Redo / Ripeti** | `u` (Undo), `Ctrl+R` (Redo), `.` (ripeti ultima modifica) |
+| **Visual Mode** | `d`/`x`, `c`, `y`, `>`/`<`, `u`/`U`/`~`, `gc`, `o`, `Ctrl+Enter` (esegue solo la selezione) |
+| **Ricerca** | `/pattern`, `?pattern`, `n` (successivo), `N` (precedente), `*` (parola sotto cursore), `:noh` |
+| **Comandi Ex (`:`)** | `:run`, `:w [file]`, `:e <file>`, `:q`, `:qa`, `:tabnew`, `:tabn`, `:tabp`, `:<riga>`, `:%s/old/new/g`, `:s/old/new/g`, `:set std`, `:set vim`, `:theme <nome>` |
+| **Pannelli & SQL** | `Tab`/`Shift-Tab`, `Alt+1..4`, `Ctrl+W h/j/k/l/w`, `Ctrl+Space` (completa), `Ctrl+L` (campi), `Ctrl+Enter`/`F5` (esegui) |
 
 ### `[3]` Data Grid (Griglia Dati, Risultati Query e Staging)
 

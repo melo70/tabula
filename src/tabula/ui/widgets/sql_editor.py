@@ -10,7 +10,9 @@ from dataclasses import dataclass, field
 from tabula.core.state import PanelId, SqlTabState, StateStore
 from tabula.db.introspection import TableDetails
 from tabula.ui.keymap import (
+    KEY_ALT_D,
     KEY_ALT_DOWN,
+    KEY_ALT_J,
     KEY_ALT_U,
     KEY_ALT_UP,
     KEY_CTRL_END,
@@ -27,6 +29,7 @@ from tabula.ui.keymap import (
 from tabula.ui.renderer import BorderPill, Rect, SafeRenderer
 from tabula.ui.theme import ColorRole
 from tabula.ui.widgets.base import Panel
+from tabula.ui.widgets.vim_engine import VimEngine, VimMode, VimOutcome
 
 _SQL_KEYWORDS = frozenset(
     {
@@ -161,6 +164,7 @@ class SqlEditorWidget(Panel):
     def __init__(self, state: StateStore) -> None:
         super().__init__(PanelId.SQL, state)
         self.autocomplete = AutocompletePopup()
+        self.vim = VimEngine(state)
         self._last_inner: Rect | None = None
         self._last_tab_spans: list[tuple[int, int, int]] = []
         self._last_popup_inner: Rect | None = None
@@ -178,14 +182,30 @@ class SqlEditorWidget(Panel):
 
     def top_right_pills(self) -> Sequence[BorderPill]:
         tab = self._state.active_sql_tab
-        mode = (
-            "OVR"
-            if (self._state.sql_insert_mode and tab.overwrite_mode)
-            else ("EDIT" if self._state.sql_insert_mode else "NAV")
-        )
         dirty = "*" if tab.dirty else ""
+        is_vim = self._state.editor_mode == "vim"
+        if is_vim:
+            mode_label = f"{self.vim.mode.value}{dirty}"
+            mode_active = self.vim.mode in (
+                VimMode.INSERT,
+                VimMode.VISUAL,
+                VimMode.VISUAL_LINE,
+                VimMode.COMMAND,
+                VimMode.SEARCH,
+            )
+            engine_pill = BorderPill(hotkey="V", label=" vim", active=True)
+        else:
+            mode_str = (
+                "OVR"
+                if (self._state.sql_insert_mode and tab.overwrite_mode)
+                else ("EDIT" if self._state.sql_insert_mode else "NAV")
+            )
+            mode_label = f"{mode_str}{dirty}"
+            mode_active = self._state.sql_insert_mode
+            engine_pill = BorderPill(hotkey="V", label=" std", active=False)
         return (
-            BorderPill(hotkey="", label=f"{mode}{dirty}", active=self._state.sql_insert_mode),
+            engine_pill,
+            BorderPill(hotkey="", label=mode_label, active=mode_active),
             BorderPill(
                 hotkey="",
                 label=f"{self._state.active_sql_tab_index + 1}/{len(self._state.sql_tabs)}",
@@ -194,10 +214,22 @@ class SqlEditorWidget(Panel):
         )
 
     def bottom_left_pills(self) -> Sequence[BorderPill]:
+        if self._state.editor_mode == "vim":
+            return (
+                BorderPill(hotkey="^↵", label=" run", active=True),
+                BorderPill(hotkey="^Space", label=" complete", active=True),
+                BorderPill(hotkey="^L", label=" fields", active=True),
+                BorderPill(hotkey=":", label=" cmd", active=True),
+                BorderPill(hotkey="i", label=" ins", active=True),
+                BorderPill(hotkey="dd", label=" del", active=True),
+                BorderPill(hotkey="yyp", label=" dup", active=True),
+            )
         return (
             BorderPill(hotkey="^↵", label=" run", active=True),
             BorderPill(hotkey="^Space", label=" complete", active=True),
             BorderPill(hotkey="^L", label=" fields", active=True),
+            BorderPill(hotkey="^D", label=" dup", active=True),
+            BorderPill(hotkey="^K", label=" del", active=True),
             BorderPill(hotkey="^F", label=" find", active=True),
             BorderPill(hotkey="^H", label=" repl", active=True),
         )
@@ -401,7 +433,10 @@ class SqlEditorWidget(Panel):
             return f"Completed '{chosen}'."
 
         self.autocomplete.active = True
-        self._state.sql_insert_mode = True
+        if self._state.editor_mode == "vim":
+            self.vim.enter_insert(self._state.active_sql_tab)
+        else:
+            self._state.sql_insert_mode = True
         all_hint = ", Ctrl+A=all fields" if column_names else ""
         return f"{header}: Enter=insert{all_hint}, Esc=cancel."
 
@@ -736,8 +771,8 @@ class SqlEditorWidget(Panel):
             tab.dirty = True
             return True
 
-        # Ctrl+K: Delete current line
-        if key == 11:
+        # Ctrl+K / Alt+D: Delete current line
+        if key in (11, KEY_ALT_D):
             tab.push_undo()
             tab.clear_selection()
             if len(tab.lines) > 1:
@@ -747,6 +782,11 @@ class SqlEditorWidget(Panel):
                 tab.lines[0] = ""
             tab.cursor_col = min(tab.cursor_col, len(tab.lines[tab.cursor_row]))
             tab.dirty = True
+            return True
+
+        # Alt+J: Join current line with next line
+        if key == KEY_ALT_J:
+            VimEngine.join_lines(tab, 1)
             return True
 
         # Ctrl+/ (31): Toggle SQL comment (-- ) on current or selected lines
@@ -1189,6 +1229,45 @@ class SqlEditorWidget(Panel):
         col_idx = max(0, min(col_idx, len(tab.lines[line_idx])))
         return ("code", line_idx, col_idx)
 
+    def handle_vim_key(self, key: int) -> VimOutcome:
+        """Process a keystroke through the Vim modal engine."""
+        if self.autocomplete.active:
+            if self.handle_autocomplete_key(key):
+                return VimOutcome(handled=True)
+        return self.vim.handle_key(key, self._state.active_sql_tab)
+
+    def active_selection_bounds(
+        self, tab: SqlTabState
+    ) -> tuple[tuple[int, int], tuple[int, int]] | None:
+        """Return selection bounds, treating Vim charwise VISUAL mode as cursor-inclusive."""
+        if self._state.editor_mode == "vim" and self.vim.mode == VimMode.VISUAL:
+            if tab.selection_anchor is None:
+                return None
+            cur = (tab.cursor_row, tab.cursor_col)
+            (r1, c1), (r2, c2) = (
+                (tab.selection_anchor, cur)
+                if tab.selection_anchor <= cur
+                else (cur, tab.selection_anchor)
+            )
+            end_c = min(len(tab.lines[r2]), c2 + 1)
+            return ((r1, c1), (r2, end_c))
+        return tab.selection_range()
+
+    def execution_sql(self) -> str:
+        """Return selected SQL (supporting Vim VISUAL inclusive bounds) or full active buffer."""
+        tab = self._state.active_sql_tab
+        bounds = self.active_selection_bounds(tab)
+        if bounds is not None:
+            (r1, c1), (r2, c2) = bounds
+            if r1 == r2:
+                sel = tab.lines[r1][c1:c2].strip()
+            else:
+                parts = [tab.lines[r1][c1:], *tab.lines[r1 + 1 : r2], tab.lines[r2][:c2]]
+                sel = "\n".join(parts).strip()
+            if sel:
+                return sel
+        return tab.text.strip()
+
     def _render_content(
         self,
         renderer: SafeRenderer,
@@ -1223,8 +1302,16 @@ class SqlEditorWidget(Panel):
         tab = self._state.active_sql_tab
         self._clamp_cursor(tab)
 
-        # Show internal status line only when there is a query execution message (bottom border already shows Ln/Col & hints)
-        has_footer = bool(tab.last_message) and inner.height >= 3
+        # Show internal status line for Vim command/search/pending status or query execution message
+        vim_footer = ""
+        if self._state.editor_mode == "vim":
+            if (
+                self.vim.mode in (VimMode.COMMAND, VimMode.SEARCH, VimMode.VISUAL, VimMode.VISUAL_LINE)
+                or self.vim.count_buf
+                or self.vim.pending
+            ):
+                vim_footer = self.vim.status_indicator
+        has_footer = (bool(vim_footer) or bool(tab.last_message)) and inner.height >= 3
         editor_h = inner.height - 2 if has_footer else inner.height - 1
         editor_y = inner.y + 1
         gutter_w = 4  # " 12 "
@@ -1241,7 +1328,7 @@ class SqlEditorWidget(Panel):
         elif tab.cursor_col >= tab.scroll_col + text_w:
             tab.scroll_col = tab.cursor_col - text_w + 1
 
-        sel_bounds = tab.selection_range()
+        sel_bounds = self.active_selection_bounds(tab)
         match_bracket = self._find_matching_bracket(tab.lines, tab.cursor_row, tab.cursor_col)
         search_q = self._state.search_query.lower()
 
@@ -1340,20 +1427,33 @@ class SqlEditorWidget(Panel):
 
         if has_footer:
             footer_y = inner.bottom - 1
-            sel_len = len(tab.selected_text())
-            sel_str = f" │ Sel:{sel_len}" if sel_len > 0 else ""
-            pos_str = f"Ln {tab.cursor_row + 1}, Col {tab.cursor_col + 1}{sel_str}"
-            if tab.last_message:
-                msg = f"{pos_str} │ {tab.last_message}"
+            if vim_footer:
+                vim_role = (
+                    ColorRole.TITLE_ACTIVE
+                    if self.vim.mode in (VimMode.COMMAND, VimMode.SEARCH)
+                    else ColorRole.HOTKEY
+                )
+                extra = f" │ {tab.last_message}" if (tab.last_message and self.vim.mode not in (VimMode.COMMAND, VimMode.SEARCH)) else ""
+                renderer.put_str(
+                    footer_y,
+                    inner.x,
+                    renderer.clip(f"{vim_footer}{extra}", inner.width),
+                    role=vim_role,
+                    max_width=inner.width,
+                    bold=True,
+                )
             else:
-                msg = f"{pos_str} │ ^Enter/F5:Run  ^Space:Complete  ^L:Fields  ^F:Find  ^H:Repl"
-            renderer.put_str(
-                footer_y,
-                inner.x,
-                renderer.clip(msg, inner.width),
-                role=ColorRole.MUTED,
-                max_width=inner.width,
-            )
+                sel_len = len(tab.selected_text())
+                sel_str = f" │ Sel:{sel_len}" if sel_len > 0 else ""
+                pos_str = f"Ln {tab.cursor_row + 1}, Col {tab.cursor_col + 1}{sel_str}"
+                msg = f"{pos_str} │ {tab.last_message}" if tab.last_message else pos_str
+                renderer.put_str(
+                    footer_y,
+                    inner.x,
+                    renderer.clip(msg, inner.width),
+                    role=ColorRole.MUTED,
+                    max_width=inner.width,
+                )
 
     def _render_autocomplete_popup(
         self,

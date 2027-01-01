@@ -35,6 +35,8 @@ KEY_ALT_4 = 0x1018
 KEY_ALT_P = 0x1019
 KEY_ALT_N = 0x101A
 KEY_ALT_U = 0x101B
+KEY_ALT_D = 0x101C
+KEY_ALT_J = 0x101D
 
 # Map ANSI CSI/SS3/Alt escape tails (bytes after ESC) to synthetic key codes
 ESCAPE_SEQUENCE_MAP: dict[str, int] = {
@@ -78,10 +80,12 @@ ESCAPE_SEQUENCE_MAP: dict[str, int] = {
     "2": KEY_ALT_2,
     "3": KEY_ALT_3,
     "4": KEY_ALT_4,
-    # Alt+P / Alt+N (SQL query history from edit mode), Alt+U (uppercase toggle)
+    # Alt+P / Alt+N (SQL query history), Alt+U (uppercase), Alt+D (delete line), Alt+J (join lines)
     "p": KEY_ALT_P,
     "n": KEY_ALT_N,
     "u": KEY_ALT_U,
+    "d": KEY_ALT_D,
+    "j": KEY_ALT_J,
 }
 
 # Map ncurses terminfo extended key names (curses.keyname) to synthetic keys
@@ -124,6 +128,7 @@ class Action(Enum):
     QUIT = auto()
     HELP = auto()
     OPEN_THEME_PICKER = auto()
+    TOGGLE_EDITOR_MODE = auto()
     FOCUS_SCHEMA = auto()
     FOCUS_SQL = auto()
     FOCUS_GRID = auto()
@@ -248,6 +253,7 @@ class KeyMap:
             ord("?"): Action.HELP,
             curses.KEY_F1: Action.HELP,
             ord("T"): Action.OPEN_THEME_PICKER,
+            ord("V"): Action.TOGGLE_EDITOR_MODE,
             ord("1"): Action.FOCUS_SCHEMA,
             ord("2"): Action.FOCUS_SQL,
             ord("3"): Action.FOCUS_GRID,
@@ -351,25 +357,72 @@ class KeyMap:
         return Action.NOOP
 
     @staticmethod
-    def hints_for(panel: PanelId, *, sql_insert_mode: bool = False) -> list[tuple[str, str]]:
+    def hints_for(
+        panel: PanelId,
+        *,
+        sql_insert_mode: bool = False,
+        editor_mode: str = "standard",
+        vim_mode: str = "NORMAL",
+    ) -> list[tuple[str, str]]:
         """Return contextual (key, label) pairs for the bottom status bar."""
+        if panel == PanelId.SQL and editor_mode == "vim":
+            if vim_mode == "INSERT":
+                return [
+                    ("Esc", "Normal"),
+                    ("^Enter/F5", "Run"),
+                    ("^Space", "Complete"),
+                    ("^L", "Fields"),
+                    ("Alt+1-4", "Panels"),
+                    ("^S/^O", "Save/Open"),
+                ]
+            if vim_mode in ("VISUAL", "V-LINE"):
+                return [
+                    ("d/x/c/y", "Op"),
+                    (">/<", "Indent"),
+                    ("gc", "Comment"),
+                    ("u/U/~", "Case"),
+                    ("^Enter", "Run Sel"),
+                    ("Esc", "Normal"),
+                ]
+            if vim_mode in ("CMD", "SEARCH"):
+                return [
+                    ("Enter", "Exec"),
+                    ("Esc", "Cancel"),
+                    (":run", "Run SQL"),
+                    (":w/:e", "Save/Open"),
+                    (":%s/a/b/g", "Replace"),
+                    (":set std", "Std Mode"),
+                ]
+            return [
+                ("i/a/o", "Insert"),
+                ("v/V", "Visual"),
+                ("dd/yyp", "Del/Dup"),
+                ("u/^R", "Undo/Redo"),
+                (":", "Cmd"),
+                ("/", "Find"),
+                ("^Enter/F5", "Run"),
+                ("^Space/^L", "Compl/Col"),
+                ("Tab/^W", "Panels"),
+            ]
+
         if panel == PanelId.SQL and sql_insert_mode:
             return [
                 ("Esc/Alt+1-4", "Panels"),
                 ("^Enter/F5", "Run"),
                 ("^Space", "Complete"),
                 ("^L", "Fields"),
+                ("^D/^K", "Dup/Del"),
+                ("Alt+J", "Join"),
                 ("^F/^H", "Find/Repl"),
                 ("^C/^X/^V", "Clip"),
                 ("^Z/^Y", "Undo/Redo"),
-                ("^D/^K", "Dup/Del"),
-                ("^S/^O", "Save/Open"),
             ]
 
         common = [
             ("1-4/Tab", "Panels"),
             ("z", "Zoom"),
             ("T", "Theme"),
+            ("V", "Vim/Std"),
             ("c", "Commit"),
             ("?", "Help"),
             ("q", "Quit"),

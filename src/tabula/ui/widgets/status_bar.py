@@ -19,6 +19,7 @@ class TopStatusBarWidget(Widget):
     def __init__(self, state: StateStore) -> None:
         self._state = state
         self._theme_span: tuple[int, int, int] | None = None
+        self.vim_mode_getter: object | None = None
 
     def hit_test_theme(self, y: int, x: int) -> bool:
         if self._theme_span is None:
@@ -104,6 +105,7 @@ class BottomStatusBarWidget(Widget):
     def __init__(self, state: StateStore) -> None:
         self._state = state
         self._theme_span: tuple[int, int, int] | None = None
+        self.vim_mode_getter: object | None = None
 
     def hit_test_theme(self, y: int, x: int) -> bool:
         if self._theme_span is None:
@@ -131,9 +133,14 @@ class BottomStatusBarWidget(Widget):
             )
             return
 
+        vim_mode = "NORMAL"
+        if callable(self.vim_mode_getter):
+            vim_mode = str(self.vim_mode_getter())
         hints = KeyMap.hints_for(
             self._state.active_panel,
             sql_insert_mode=self._state.sql_insert_mode,
+            editor_mode=self._state.editor_mode,
+            vim_mode=vim_mode,
         )
 
         # Reserve right side for status notification if wide enough

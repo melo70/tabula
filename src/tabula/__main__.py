@@ -96,6 +96,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="Color theme key (overrides saved config; press 'T' in-app for live picker).",
     )
     parser.add_argument(
+        "--editor-mode",
+        default=None,
+        choices=("standard", "vim"),
+        help="SQL editor keybinding mode: 'standard' (Notepad++) or 'vim' (persisted in config).",
+    )
+    parser.add_argument(
+        "--vim",
+        action="store_true",
+        help="Shorthand for --editor-mode vim.",
+    )
+    parser.add_argument(
         "--list-themes",
         action="store_true",
         help="List all built-in themes and exit.",
@@ -171,10 +182,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     store = ConfigStore(args.config)
     prefs = store.load()
 
+    chosen_editor_mode = (
+        "vim"
+        if args.vim
+        else (args.editor_mode if args.editor_mode is not None else prefs.editor_mode)
+    )
+
     config = AppConfig(
         db_path=args.db_path,
         read_only=args.read_only,
         theme=args.theme if args.theme is not None else prefs.theme,
+        editor_mode=chosen_editor_mode,
         ascii_borders=args.ascii if args.ascii is not None else prefs.ascii_borders,
         monochrome=args.monochrome if args.monochrome is not None else prefs.monochrome,
         page_size=max(1, args.page_size if args.page_size is not None else prefs.page_size),
