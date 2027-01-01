@@ -169,3 +169,8 @@ man -L it tabula
 ```bash
 PYTHONPATH=src pytest -v
 ```
+
+## License
+
+**Tabula** is free software licensed under the **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)**.
+See the [`LICENSE`](LICENSE) file for the full license text.
