@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import json
 
+from pathlib import Path
+import tomllib
+
+from tabula import __version__
 from tabula.__main__ import seed_demo_database
 from tabula.app import TabulaApp
 from tabula.config import AppConfig
@@ -60,7 +64,12 @@ def test_headless_app_render_and_staging_commit_flow() -> None:
         assert "1 schema" in screen
         assert "2 sql" in screen
         assert "3 grid" in screen
-        assert "TABULA" in screen
+        assert f"TABULA v{__version__}" in screen
+
+        pyproject = tomllib.loads(
+            (Path(__file__).resolve().parent.parent / "pyproject.toml").read_text(encoding="utf-8")
+        )
+        assert pyproject["project"]["version"] == __version__
 
         # Switch to Inspector [4] and zoom
         app.handle_key(ord("4"))

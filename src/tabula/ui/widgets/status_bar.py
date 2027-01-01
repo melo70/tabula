@@ -56,7 +56,7 @@ class TopStatusBarWidget(Widget):
         renderer.put_str(rect.y, x, "TABULA", role=ColorRole.HOTKEY, bold=True)
         x += 6
         ver = f" v{__version__} "
-        renderer.put_str(rect.y, x, ver, role=ColorRole.MUTED)
+        renderer.put_str(rect.y, x, ver, role=ColorRole.TITLE, bold=True)
         x += len(ver)
 
         renderer.put_str(rect.y, x, "│ ", role=ColorRole.MUTED)
