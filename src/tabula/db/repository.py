@@ -41,6 +41,18 @@ _WRITE_KEYWORDS = frozenset({"INSERT", "UPDATE", "DELETE", "REPLACE"})
 _READ_KEYWORDS = frozenset({"SELECT", "WITH", "EXPLAIN", "VALUES"})
 _TX_KEYWORDS = frozenset({"BEGIN", "COMMIT", "END", "ROLLBACK", "SAVEPOINT", "RELEASE"})
 
+_SIMPLE_SELECT_RE = re.compile(
+    r"^\s*SELECT\s+(?P<select>.+?)\s+FROM\s+"
+    r"(?:\"(?P<q_tbl>[^\"]+)\"|`(?P<b_tbl>[^`]+)`|(?P<p_tbl>[A-Za-z_][A-Za-z0-9_]*))"
+    r"(?:\s+(?:AS\s+)?(?P<alias>(?!WHERE\b|ORDER\b|LIMIT\b|OFFSET\b|GROUP\b|HAVING\b|JOIN\b|LEFT\b|RIGHT\b|INNER\b|OUTER\b|CROSS\b|UNION\b)[A-Za-z_][A-Za-z0-9_]*))?"
+    r"(?P<tail>\s*(?:$|;|WHERE\b.*|ORDER\s+BY\b.*|LIMIT\b.*|OFFSET\b.*))$",
+    re.IGNORECASE | re.DOTALL,
+)
+_DISALLOWED_EDIT_SQL_RE = re.compile(
+    r"\b(?:JOIN|GROUP\s+BY|HAVING|UNION|INTERSECT|EXCEPT)\b",
+    re.IGNORECASE,
+)
+
 
 def classify_sql(sql: str) -> StatementKind:
     """Classify a SQL statement into READ, WRITE, DDL, PRAGMA, TRANSACTION, or UNKNOWN."""
@@ -225,26 +237,101 @@ class SQLiteRepository:
             is_editable=is_editable,
         )
 
+    def _detect_single_table_select(self, sql: str) -> tuple[str, bool] | None:
+        """If ``sql`` is a simple single-table SELECT, return ``(table_name, is_select_star)``."""
+        cleaned = _LEADING_COMMENT_RE.sub("", sql).strip().rstrip(";").strip()
+        match = _SIMPLE_SELECT_RE.match(cleaned)
+        if not match:
+            return None
+        select_expr = match.group("select").strip()
+        if re.match(r"^DISTINCT\b", select_expr, re.IGNORECASE):
+            return None
+        tail = match.group("tail") or ""
+        if _DISALLOWED_EDIT_SQL_RE.search(tail):
+            return None
+        raw_tbl = match.group("q_tbl") or match.group("b_tbl") or match.group("p_tbl")
+        if not raw_tbl:
+            return None
+        master = self._conn.fetchone(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND lower(name) = lower(?)",
+            (raw_tbl,),
+        )
+        if master is None:
+            return None
+        is_star = select_expr == "*"
+        return str(master["name"]), is_star
+
     def execute_sql(self, sql: str, params: Sequence[Any] = ()) -> QueryResult:
-        """Execute an arbitrary SQL statement and return structured results."""
+        """Execute an arbitrary SQL statement and return structured results.
+
+        Single-table SELECT queries on writable tables automatically retain RowKeys
+        so results can be edited on the fly in the Data Grid (DBeaver-style).
+        """
         kind = classify_sql(sql)
         if self._conn.read_only and kind in (StatementKind.WRITE, StatementKind.DDL):
             raise ReadOnlyDatabaseError("Write/DDL statements are disabled in read-only mode.")
 
+        source_table: str | None = None
+        is_editable = False
+        injected_rowid = False
+        exec_sql = sql
+        table_details: TableDetails | None = None
+
+        if kind == StatementKind.READ:
+            detected = self._detect_single_table_select(sql)
+            if detected is not None:
+                tbl_name, is_star = detected
+                table_details = self._introspector.get_table_details(tbl_name)
+                source_table = tbl_name
+                if (
+                    is_star
+                    and not table_details.primary_key_columns
+                    and table_details.has_rowid
+                ):
+                    # Inject hidden _rowid_ for `SELECT * FROM pk_less_table` so rows stay editable
+                    exec_sql = re.sub(
+                        r"(\bSELECT\s+)\*",
+                        r'\1_rowid_ AS "__tabula_rowid__", *',
+                        sql,
+                        count=1,
+                        flags=re.IGNORECASE,
+                    )
+                    injected_rowid = True
+
         start = time.perf_counter()
-        cur = self._conn.execute(sql, params)
+        cur = self._conn.execute(exec_sql, params)
         try:
             if cur.description is not None:
-                columns = tuple(str(col[0]) for col in cur.description)
+                raw_cols = tuple(str(col[0]) for col in cur.description)
                 fetched = cur.fetchall()
-                rows = tuple(tuple(r[i] for i in range(len(columns))) for r in fetched)
-                row_keys: tuple[RowKey | None, ...] = tuple(None for _ in rows)
+                if injected_rowid and raw_cols and raw_cols[0] == "__tabula_rowid__":
+                    columns = raw_cols[1:]
+                    rows = tuple(tuple(r[i + 1] for i in range(len(columns))) for r in fetched)
+                    assert source_table is not None
+                    row_keys: tuple[RowKey | None, ...] = tuple(
+                        RowKey(
+                            table_name=source_table,
+                            key_columns=(("_rowid_", r[0]),),
+                            uses_rowid=True,
+                        )
+                        for r in fetched
+                    )
+                    is_editable = not self._conn.read_only
+                else:
+                    columns = raw_cols
+                    rows = tuple(tuple(r[i] for i in range(len(columns))) for r in fetched)
+                    row_keys, is_editable = self._resolve_query_row_keys(
+                        table_details,
+                        columns,
+                        rows,
+                    )
                 rows_affected = len(rows)
             else:
                 columns = ()
                 rows = ()
                 row_keys = ()
                 rows_affected = cur.rowcount if cur.rowcount is not None and cur.rowcount >= 0 else 0
+                source_table = None
         finally:
             cur.close()
 
@@ -257,9 +344,54 @@ class SQLiteRepository:
             rows_affected=rows_affected,
             elapsed_ms=elapsed_ms,
             statement_kind=kind,
-            source_table=None,
-            is_editable=False,
+            source_table=source_table if is_editable else None,
+            is_editable=is_editable,
         )
+
+    def _resolve_query_row_keys(
+        self,
+        details: TableDetails | None,
+        columns: tuple[str, ...],
+        rows: tuple[tuple[Any, ...], ...],
+    ) -> tuple[tuple[RowKey | None, ...], bool]:
+        """Build RowKeys for a single-table SELECT if PK columns (or _rowid_) are present."""
+        if details is None or not details.is_editable or self._conn.read_only:
+            return tuple(None for _ in rows), False
+
+        table_col_names = {c.name for c in details.columns}
+        col_index = {name: idx for idx, name in enumerate(columns)}
+
+        pk_cols = details.primary_key_columns
+        if pk_cols and all(pk in col_index for pk in pk_cols):
+            # Ensure all non-PK columns are actual table columns or safely editable
+            if any(c in table_col_names for c in columns):
+                pk_indices = [col_index[pk] for pk in pk_cols]
+                keys: tuple[RowKey | None, ...] = tuple(
+                    RowKey(
+                        table_name=details.name,
+                        key_columns=tuple(
+                            (pk_cols[i], row[pk_indices[i]]) for i in range(len(pk_cols))
+                        ),
+                        uses_rowid=False,
+                    )
+                    for row in rows
+                )
+                return keys, True
+
+        for rowid_alias in ("_rowid_", "rowid", "oid"):
+            if rowid_alias in col_index and details.has_rowid:
+                ridx = col_index[rowid_alias]
+                keys = tuple(
+                    RowKey(
+                        table_name=details.name,
+                        key_columns=(("_rowid_", row[ridx]),),
+                        uses_rowid=True,
+                    )
+                    for row in rows
+                )
+                return keys, True
+
+        return tuple(None for _ in rows), False
 
     def execute_transaction_batch(
         self,

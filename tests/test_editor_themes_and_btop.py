@@ -451,3 +451,68 @@ def test_mouse_left_click_across_cards_records_pills_and_modals(tmp_path: Path) 
         app.handle_key(27)
     finally:
         app.close()
+
+
+def test_grid_on_the_fly_edit_after_sql_select_and_f2_and_double_click(tmp_path: Path) -> None:
+    app = _make_demo_app(tmp_path)
+    win = MemoryWindow(height=30, width=120)
+    renderer = SafeRenderer(win, app.theme, ascii_borders=False)
+    try:
+        # Also create a PK-less table to verify `SELECT * FROM pk_less` is editable via _rowid_
+        app.repository.execute_sql("CREATE TABLE logs (msg TEXT)")
+        app.repository.execute_sql("INSERT INTO logs (msg) VALUES ('init')")
+        app.refresh_schema()
+
+        # 1. Run `SELECT id, username, role FROM users WHERE active = 1` in SQL Editor
+        app.handle_key(ord("2"))
+        app.state.active_sql_tab.set_text("SELECT id, username, role FROM users WHERE active = 1")
+        app.handle_key(KEY_CTRL_ENTER)
+        assert app.state.grid.source_table == "users"
+        assert app.state.grid.is_editable is True
+
+        # Switch to Grid [3] via Alt+3, move to 'username' col, press F2 -> opens Edit Cell!
+        app.handle_key(KEY_ALT_3)
+        app.handle_key(curses.KEY_RIGHT)
+        app.handle_key(curses.KEY_F2)
+        assert app.active_modal is not None
+        assert "Edit Cell: users.username" in app.active_modal.title
+        app.handle_key(27)
+
+        # Software double-click (two fast single clicks on same cell) opens Edit Cell!
+        app.render_frame(renderer)
+        assert app.grid_widget._last_inner is not None
+        uname_span = next(s for s in app.grid_widget._last_col_spans if s[0] == 1)
+        row0_y = app.grid_widget._last_inner.y + 1
+        app.handle_mouse(row0_y, uname_span[1] + 1, curses.BUTTON1_CLICKED)
+        assert app.active_modal is None
+        app.handle_mouse(row0_y, uname_span[1] + 1, curses.BUTTON1_CLICKED)
+        assert app.active_modal is not None
+        assert "Edit Cell: users.username" in app.active_modal.title
+        app.handle_key(27)
+
+        # 2. `SELECT * FROM logs` (PK-less table) -> editable via hidden _rowid_
+        app.handle_key(ord("2"))
+        app.state.active_sql_tab.set_text("SELECT * FROM logs")
+        app.handle_key(KEY_CTRL_ENTER)
+        assert app.state.grid.source_table == "logs"
+        assert app.state.grid.is_editable is True
+        assert app.state.grid.columns == ("msg",)
+        app.handle_key(KEY_ALT_3)
+        app.handle_key(ord("e"))
+        assert app.active_modal is not None
+        assert "Edit Cell: logs.msg" in app.active_modal.title
+        app.handle_key(27)
+
+        # 3. JOIN query -> safely read-only; pressing 'e' warns instead of silently opening Record Viewer
+        app.handle_key(ord("2"))
+        app.state.active_sql_tab.set_text(
+            "SELECT u.username, p.name FROM users u JOIN projects p ON p.owner_id = u.id"
+        )
+        app.handle_key(KEY_CTRL_ENTER)
+        assert app.state.grid.is_editable is False
+        app.handle_key(KEY_ALT_3)
+        app.handle_key(ord("e"))
+        assert app.active_modal is None
+        assert "read-only" in app.state.status_message.lower()
+    finally:
+        app.close()

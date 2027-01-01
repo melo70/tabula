@@ -5,6 +5,7 @@ from __future__ import annotations
 import curses
 import os
 import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
@@ -107,6 +108,7 @@ class TabulaApp:
         self._modal_callback: ModalCallback | None = None
         self._last_layout: LayoutRects | None = None
         self._last_pill_hitboxes: list[tuple[int, int, int, str, str]] = []
+        self._last_grid_click: tuple[float, int, int] | None = None
 
         self.refresh_schema(auto_select=True)
 
@@ -425,10 +427,20 @@ class TabulaApp:
                         self.state.grid.cursor_col = idx1
                         self._cycle_sort_column()
                     elif kind == "cell":
+                        now = time.monotonic()
+                        same_cell_fast = (
+                            self._last_grid_click is not None
+                            and self._last_grid_click[1] == idx1
+                            and self._last_grid_click[2] == idx2
+                            and (now - self._last_grid_click[0]) <= 0.45
+                        )
                         self.state.grid.cursor_row = idx1
                         self.state.grid.cursor_col = idx2
-                        if is_double:
+                        if is_double or same_cell_fast:
+                            self._last_grid_click = None
                             self._handle_grid_action(Action.ACTIVATE)
+                        else:
+                            self._last_grid_click = (now, idx1, idx2)
             return
 
     def _handle_pill_click(self, y: int, x: int) -> bool:
@@ -748,7 +760,9 @@ class TabulaApp:
                 self.load_active_table_page(reset_cursor=True)
         elif action == Action.VIEW_RECORD:
             self._open_record_viewer()
-        elif action in (Action.EDIT_CELL, Action.ACTIVATE):
+        elif action == Action.EDIT_CELL:
+            self._open_cell_editor()
+        elif action == Action.ACTIVATE:
             if self.state.grid.is_editable and not self.state.read_only:
                 self._open_cell_editor()
             else:
@@ -1015,12 +1029,16 @@ class TabulaApp:
             return
         orig_val, effective_val = self.grid_widget.current_effective_cell()
         col_type = ""
-        details = self.state.table_details_cache.get(table)
+        details = self._lookup_table_details(table)
         if details is not None:
-            for c in details.columns:
-                if c.name == col:
-                    col_type = c.col_type
-                    break
+            table_cols = {c.name: c.col_type for c in details.columns}
+            if col not in table_cols:
+                self.state.set_status(
+                    f"Column '{col}' is a computed expression and cannot be edited directly.",
+                    level="warn",
+                )
+                return
+            col_type = table_cols[col]
 
         modal = ModalFactory.create_cell_editor(table, col, effective_val)
 
@@ -1334,12 +1352,13 @@ class TabulaApp:
         try:
             mouse_mask = (
                 curses.BUTTON1_CLICKED
+                | curses.BUTTON1_PRESSED
                 | curses.BUTTON1_DOUBLE_CLICKED
                 | getattr(curses, "BUTTON4_PRESSED", 0)
                 | getattr(curses, "BUTTON5_PRESSED", 0)
             )
             curses.mousemask(mouse_mask)
-            curses.mouseinterval(180)
+            curses.mouseinterval(220)
         except curses.error:
             pass
         self._set_modify_other_keys(True)

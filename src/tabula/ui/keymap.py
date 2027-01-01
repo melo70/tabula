@@ -302,6 +302,7 @@ class KeyMap:
         elif panel == PanelId.GRID:
             grid_map: dict[int, Action] = {
                 ord("e"): Action.EDIT_CELL,
+                curses.KEY_F2: Action.EDIT_CELL,
                 ord("v"): Action.VIEW_RECORD,
                 ord(" "): Action.VIEW_RECORD,
                 ord("a"): Action.INSERT_ROW,
