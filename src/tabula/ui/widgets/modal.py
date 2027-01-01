@@ -468,57 +468,140 @@ class CommitPreviewModal(Modal):
 
 
 class ConfirmModal(Modal):
-    """Simple Yes/No confirmation modal."""
+    """Interactive Yes/No confirmation modal with keyboard arrows/Tab and mouse click buttons."""
 
-    def __init__(self, title: str, message: str, *, danger: bool = False) -> None:
+    def __init__(
+        self,
+        title: str,
+        message: str,
+        *,
+        danger: bool = False,
+        default_yes: bool = False,
+    ) -> None:
         super().__init__()
         self._title = title
         self._message = message
         self._danger = danger
+        self._selected_yes: bool = default_yes
+        self._yes_rect: Rect | None = None
+        self._no_rect: Rect | None = None
 
     @property
     def title(self) -> str:
         return self._title
 
+    @property
+    def is_danger(self) -> bool:
+        return self._danger
+
+    @property
+    def selected_yes(self) -> bool:
+        return self._selected_yes
+
     def handle_key(self, key: int) -> ModalResult | None:
-        if key in (10, 13, curses.KEY_ENTER, ord("y"), ord("Y")):
+        if key in (ord("y"), ord("Y")):
             return ModalResult(confirmed=True)
-        if key in (27, ord("n"), ord("N"), ord("q")):
+        if key in (27, ord("n"), ord("N")):
             return ModalResult(confirmed=False)
+        if key in (curses.KEY_LEFT, ord("h")):
+            self._selected_yes = True
+            return None
+        if key in (curses.KEY_RIGHT, ord("l")):
+            self._selected_yes = False
+            return None
+        if key in (9, curses.KEY_BTAB):
+            self._selected_yes = not self._selected_yes
+            return None
+        if key in (10, 13, curses.KEY_ENTER):
+            return ModalResult(confirmed=self._selected_yes)
         return None
+
+    def handle_mouse(self, y: int, x: int, bstate: int) -> ModalResult | None:
+        is_left = bool(
+            bstate
+            & (curses.BUTTON1_CLICKED | curses.BUTTON1_PRESSED | curses.BUTTON1_DOUBLE_CLICKED)
+        )
+        if is_left:
+            if self._yes_rect is not None and _point_in_rect(self._yes_rect, y, x):
+                return ModalResult(confirmed=True)
+            if self._no_rect is not None and _point_in_rect(self._no_rect, y, x):
+                return ModalResult(confirmed=False)
+        return super().handle_mouse(y, x, bstate)
 
     def render(self, renderer: SafeRenderer, layout: LayoutRects) -> None:
         msg_lines = self._message.splitlines() or [""]
         rect = layout.centered_modal(
-            preferred_height=len(msg_lines) + 6,
-            preferred_width=min(70, max(44, max(len(line) for line in msg_lines) + 6)),
+            preferred_height=len(msg_lines) + 7,
+            preferred_width=min(72, max(48, max(len(line) for line in msg_lines) + 8)),
         )
         self._last_rect = rect
+        border_role = ColorRole.ERROR if self._danger else ColorRole.MODAL_BORDER
         inner = renderer.draw_titled_box(
             rect,
             self._title,
             focused=True,
-            border_role=ColorRole.ERROR if self._danger else ColorRole.MODAL_BORDER,
+            border_role=border_role,
             fill_interior=True,
         )
+        self._yes_rect = None
+        self._no_rect = None
+        if inner.height < 3:
+            return
+
         for i, line in enumerate(msg_lines):
-            if i >= max(0, inner.height - 2):
+            if i >= max(0, inner.height - 3):
                 break
             renderer.put_str(
                 inner.y + i,
-                inner.x,
-                renderer.clip(line, inner.width),
+                inner.x + 1,
+                renderer.clip(line, max(1, inner.width - 2)),
                 role=ColorRole.WARNING if self._danger else ColorRole.DEFAULT,
-                max_width=inner.width,
+                max_width=max(1, inner.width - 2),
+                bold=self._danger,
             )
-        if inner.height >= 2:
-            renderer.put_str(
-                inner.bottom - 1,
-                inner.x,
-                renderer.clip("[Enter/y] Confirm   [Esc/n] Cancel", inner.width),
-                role=ColorRole.HEADER,
-                max_width=inner.width,
-            )
+
+        renderer.draw_closed_h_divider(
+            inner.bottom - 3,
+            rect.x,
+            rect.width,
+            role=border_role,
+        )
+
+        btn_y = inner.bottom - 2
+        yes_lbl = " [ Yes (y) ] "
+        no_lbl = " [ No (n) ] "
+        gap = 4
+        total_w = len(yes_lbl) + gap + len(no_lbl)
+        start_x = inner.x + max(0, (inner.width - total_w) // 2)
+        yes_x = start_x
+        no_x = start_x + len(yes_lbl) + gap
+
+        renderer.put_str(
+            btn_y,
+            yes_x,
+            yes_lbl,
+            role=ColorRole.ROW_SELECTED if self._selected_yes else ColorRole.DEFAULT,
+            max_width=max(1, inner.right - yes_x),
+            bold=self._selected_yes,
+        )
+        renderer.put_str(
+            btn_y,
+            no_x,
+            no_lbl,
+            role=ColorRole.ROW_SELECTED if not self._selected_yes else ColorRole.DEFAULT,
+            max_width=max(1, inner.right - no_x),
+            bold=not self._selected_yes,
+        )
+        self._yes_rect = Rect(y=btn_y, x=yes_x, height=1, width=len(yes_lbl))
+        self._no_rect = Rect(y=btn_y, x=no_x, height=1, width=len(no_lbl))
+
+        renderer.put_str(
+            inner.bottom - 1,
+            inner.x + 1,
+            renderer.clip("[←→/Tab] Select   [Enter/y] Confirm   [Esc/n] Cancel", max(1, inner.width - 2)),
+            role=ColorRole.MUTED,
+            max_width=max(1, inner.width - 2),
+        )
 
 
 class InputModal(Modal):

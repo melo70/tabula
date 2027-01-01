@@ -712,8 +712,7 @@ class TabulaApp:
                 self.state.set_status(f"Opened {self.state.active_sql_tab.title}.")
                 return
             if action == Action.CLOSE_TAB:
-                self.state.close_active_sql_tab()
-                self.state.set_status("Closed SQL tab.")
+                self._request_close_sql_tab()
                 return
             if action == Action.PREV_TAB:
                 self.state.switch_sql_tab(-1)
@@ -928,8 +927,7 @@ class TabulaApp:
             self.state.add_sql_tab()
             self.state.set_status(f"Opened {self.state.active_sql_tab.title}.")
         elif action == Action.CLOSE_TAB:
-            self.state.close_active_sql_tab()
-            self.state.set_status("Closed SQL tab.")
+            self._request_close_sql_tab()
         elif action == Action.NEXT_TAB:
             self.state.switch_sql_tab(1)
         elif action == Action.PREV_TAB:
@@ -1048,8 +1046,7 @@ class TabulaApp:
             else:
                 self._open_sql_load()
         elif sig == "close_tab":
-            self.state.close_active_sql_tab()
-            self.state.set_status("Closed SQL tab.")
+            self._request_close_sql_tab()
         elif sig == "new_tab":
             self.state.add_sql_tab()
             self.state.set_status(f"Opened {self.state.active_sql_tab.title}.")
@@ -1520,22 +1517,71 @@ class TabulaApp:
         except SQLiteError as exc:
             self._handle_db_error("Integrity Check Error", exc)
 
-    def _request_quit(self) -> None:
-        if not self.state.staging.is_empty:
-            count = self.state.staging.total_changes
+    def _request_close_sql_tab(self) -> None:
+        tab = self.state.active_sql_tab
+        if tab.dirty and tab.text.strip():
             modal = ModalFactory.create_confirm(
-                "Quit with Uncommitted Changes",
-                f"You have {count} uncommitted staged change(s).\nQuit and discard them?",
+                "WARNING — Unsaved SQL Tab",
+                f"SQL tab '{tab.title}' has unsaved changes.\nClose and discard them?",
                 danger=True,
+                default_yes=False,
             )
 
             def on_done(res: ModalResult) -> None:
                 if res.confirmed:
-                    self.state.running = False
+                    self.state.close_active_sql_tab()
+                    self.state.set_status(f"Closed SQL tab '{tab.title}'.")
+                else:
+                    self.state.set_status("Close tab cancelled.")
 
             self.open_modal(modal, on_done)
             return
-        self.state.running = False
+        self.state.close_active_sql_tab()
+        self.state.set_status("Closed SQL tab.")
+
+    def _request_quit(self) -> None:
+        warnings: list[str] = []
+        if not self.state.staging.is_empty:
+            ins, upd, dels = self.state.staging.counts_by_kind()
+            total = self.state.staging.total_changes
+            warnings.append(
+                f"• {total} uncommitted database change(s) in staging (+{ins} ~{upd} -{dels})"
+            )
+
+        dirty_tabs = [t for t in self.state.sql_tabs if t.dirty and t.text.strip()]
+        if dirty_tabs:
+            shown = ", ".join(t.title for t in dirty_tabs[:3])
+            if len(dirty_tabs) > 3:
+                shown += f" (+{len(dirty_tabs) - 3} more)"
+            warnings.append(f"• {len(dirty_tabs)} unsaved SQL editor tab(s): {shown}")
+
+        if warnings:
+            body = (
+                "You have unsaved changes:\n"
+                + "\n".join(warnings)
+                + "\n\nQuit and discard all unsaved changes?"
+            )
+            modal = ModalFactory.create_confirm(
+                "WARNING — Unsaved Changes",
+                body,
+                danger=True,
+                default_yes=False,
+            )
+        else:
+            modal = ModalFactory.create_confirm(
+                "Quit Tabula",
+                "Are you sure you want to exit Tabula?",
+                danger=False,
+                default_yes=False,
+            )
+
+        def on_done(res: ModalResult) -> None:
+            if res.confirmed:
+                self.state.running = False
+            else:
+                self.state.set_status("Exit cancelled.")
+
+        self.open_modal(modal, on_done)
 
     def _handle_db_error(self, title: str, exc: SQLiteError) -> None:
         if isinstance(exc, DatabaseLockedError):

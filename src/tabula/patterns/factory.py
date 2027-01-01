@@ -55,8 +55,19 @@ class ModalFactory:
         return CommitPreviewModal(preview)
 
     @staticmethod
-    def create_confirm(title: str, message: str, *, danger: bool = False) -> ConfirmModal:
-        return ConfirmModal(title=title, message=message, danger=danger)
+    def create_confirm(
+        title: str,
+        message: str,
+        *,
+        danger: bool = False,
+        default_yes: bool = False,
+    ) -> ConfirmModal:
+        return ConfirmModal(
+            title=title,
+            message=message,
+            danger=danger,
+            default_yes=default_yes,
+        )
 
     @staticmethod
     def create_cell_editor(
@@ -165,7 +176,7 @@ class ModalFactory:
             ("r", "Refresh schema and active table", False),
             ("I", "Run PRAGMA integrity_check", False),
             ("? / F1", "Open this navigable help dialog", False),
-            ("q / Ctrl+Q", "Quit Tabula (asks confirmation if staged changes exist)", False),
+            ("q / Ctrl+Q", "Quit Tabula (opens confirmation dialog before exiting)", False),
             ("Schema Tree [1]", "Browse tables, views, indexes, and triggers", True),
             ("Up / Down / j / k", "Move selection in schema tree", False),
             ("Enter", "Load table or view into Grid & Inspector", False),
