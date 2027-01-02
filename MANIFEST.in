@@ -1,5 +1,6 @@
 include LICENSE
 include README.md
+include examples/config.toml
 recursive-include man *.1
 include scripts/install-man.sh
 exclude audit_log.csv

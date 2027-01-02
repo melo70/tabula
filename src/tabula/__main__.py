@@ -86,7 +86,8 @@ def build_parser() -> argparse.ArgumentParser:
         "-r",
         "--read-only",
         action="store_true",
-        help="Open database in strict read-only mode (PRAGMA query_only = ON).",
+        default=None,
+        help="Open database in strict read-only mode (authorizer + mode=ro + query_only).",
     )
     parser.add_argument(
         "-t",
@@ -99,7 +100,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--editor-mode",
         default=None,
         choices=("standard", "vim"),
-        help="SQL editor keybinding mode: 'standard' (Notepad++) or 'vim' (persisted in config).",
+        help="SQL editor keybinding mode: 'standard' (NORMAL/Notepad++) or 'vim'.",
     )
     parser.add_argument(
         "--vim",
@@ -115,7 +116,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--config",
         type=Path,
         default=None,
-        help="Custom path to persistent JSON config file (default: ~/.config/tabula/config.json).",
+        help="Custom path to persistent TOML/JSON config file (default: ~/.config/tabula/config.toml).",
+    )
+    parser.add_argument(
+        "--init-config",
+        action="store_true",
+        help="Create a fully documented config.toml with all options commented out and exit.",
     )
     parser.add_argument(
         "--ascii",
@@ -148,6 +154,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="Include internal sqlite_* catalog objects in the schema tree.",
     )
     parser.add_argument(
+        "--no-foreign-keys",
+        action="store_true",
+        default=None,
+        help="Disable PRAGMA foreign_keys = ON for this session.",
+    )
+    parser.add_argument(
+        "--max-rows",
+        type=int,
+        default=None,
+        help="Maximum rows fetched by execute_sql() (default: 10000 or config value).",
+    )
+    parser.add_argument(
+        "--raw-csv",
+        action="store_true",
+        default=None,
+        help="Disable CSV/TSV spreadsheet formula neutralization (CWE-1236) on export.",
+    )
+    parser.add_argument(
         "--demo",
         action="store_true",
         help="Populate an in-memory demo database with sample tables, views, indexes, and triggers.",
@@ -175,22 +199,34 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"{pal.key:<16} {pal.name:<18} — {pal.description}")
         return 0
 
+    store = ConfigStore(args.config)
+
+    if args.init_config:
+        created = store.init_template(overwrite=False)
+        if created:
+            print(f"Created Tabula configuration file: {store.path}")
+        else:
+            print(f"Configuration file already exists (not overwritten): {store.path}")
+        return 0
+
     if args.demo and args.db_path != ":memory:":
         print("Error: --demo can only be used with an in-memory database.", file=sys.stderr)
         return 2
 
-    store = ConfigStore(args.config)
-    prefs = store.load()
+    prefs, explicit_keys = store.load_with_explicit()
 
-    chosen_editor_mode = (
-        "vim"
-        if args.vim
-        else (args.editor_mode if args.editor_mode is not None else "standard")
-    )
+    if args.vim:
+        chosen_editor_mode = "vim"
+    elif args.editor_mode is not None:
+        chosen_editor_mode = args.editor_mode
+    elif "editor_mode" in explicit_keys:
+        chosen_editor_mode = prefs.editor_mode
+    else:
+        chosen_editor_mode = "standard"
 
     config = AppConfig(
         db_path=args.db_path,
-        read_only=args.read_only,
+        read_only=True if args.read_only else prefs.read_only,
         theme=args.theme if args.theme is not None else prefs.theme,
         editor_mode=chosen_editor_mode,
         ascii_borders=args.ascii if args.ascii is not None else prefs.ascii_borders,
@@ -200,10 +236,23 @@ def main(argv: Sequence[str] | None = None) -> int:
             0.1,
             args.timeout if args.timeout is not None else prefs.busy_timeout_seconds,
         ),
+        foreign_keys=False if args.no_foreign_keys else prefs.foreign_keys,
+        trusted_schema=prefs.trusted_schema,
+        max_query_rows=max(
+            100,
+            args.max_rows if args.max_rows is not None else prefs.max_query_rows,
+        ),
+        max_undo_depth=prefs.max_undo_depth,
+        max_query_history=prefs.max_query_history,
+        max_sql_file_mb=prefs.max_sql_file_mb,
         show_internal_tables=(
             args.show_internal if args.show_internal is not None else prefs.show_internal_tables
         ),
+        sanitize_csv_formulas=False if args.raw_csv else prefs.sanitize_csv_formulas,
+        max_col_width=prefs.max_col_width,
+        min_col_width=prefs.min_col_width,
         config_path=args.config,
+        layout=prefs.to_layout_limits(),
     )
 
     try:

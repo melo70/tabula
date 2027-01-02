@@ -372,10 +372,13 @@ class ExecuteSqlCommand(Command):
         repository: SQLiteRepository,
         sql: str,
         state: StateStore | None = None,
+        *,
+        max_rows: int = 10_000,
     ) -> None:
         self._repository = repository
         self._sql = sql
         self._state = state
+        self._max_rows = max_rows
         self.result: QueryResult | None = None
 
     @property
@@ -388,7 +391,7 @@ class ExecuteSqlCommand(Command):
         return False
 
     def execute(self) -> None:
-        self.result = self._repository.execute_sql(self._sql)
+        self.result = self._repository.execute_sql(self._sql, max_rows=self._max_rows)
         if self._state is not None:
             self._state.record_query_history(self._sql)
             self._state.notify_query_executed(

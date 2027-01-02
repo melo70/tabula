@@ -1,0 +1,87 @@
+# =============================================================================
+# Tabula — File di Configurazione (TOML)
+# =============================================================================
+# I parametri scelti dall'utente sono attivi (decommentati).
+# Tutti i parametri non scelti sono commentati con '#' e descritti qui sotto:
+# decommenta una riga (e la sua sezione [sezione]) per personalizzarla.
+# I flag passati da riga di comando (CLI) hanno sempre priorita su questo file.
+# Genera questo file in qualsiasi momento con: tabula --init-config
+# =============================================================================
+
+# --- Interfaccia, colori e grafica btop / UI, colors, and btop rendering ---
+# [ui]
+
+# Tema colore (23 temi: btop_dark, dracula, nord, gruvbox, monokai, tokyo_night, ...) | CLI: -t/--theme | TUI: T
+# theme = "btop_dark"
+
+# Usa bordi ASCII (+ - |) invece dei bordi arrotondati Unicode btop | CLI: --ascii
+# ascii_borders = false
+
+# Disabilita i colori curses usando solo attributi monocromatici | CLI: --monochrome
+# monochrome = false
+
+# Larghezza massima (caratteri) di ogni colonna nella Data Grid (12..120)
+# max_col_width = 36
+
+# Larghezza minima (caratteri) di ogni colonna nella Data Grid (4..24)
+# min_col_width = 6
+
+# --- Editor SQL [2] sql (modalita NORMAL/VIM, cronologia, limiti file) ---
+# [editor]
+
+# Modalita iniziale editor SQL: "standard" (NORMAL/Notepad++) o "vim" | CLI: --editor-mode / --vim | TUI: F9
+# editor_mode = "standard"
+
+# Numero massimo di query conservate nella cronologia di sessione | TUI: Alt+P / Alt+N
+# max_query_history = 200
+
+# Dimensione massima (MB) per l'apertura sicura di file .sql | TUI: Ctrl+O / :e
+# max_sql_file_mb = 5
+
+# --- Connessione SQLite, sicurezza PRAGMA e Data Grid [3] grid ---
+# [database]
+
+# Apri sempre il database in modalita rigorosa sola lettura (authorizer + mode=ro) | CLI: -r/--read-only
+# read_only = false
+
+# Numero di righe caricate per pagina nella Data Grid | CLI: --page-size
+# page_size = 50
+
+# Timeout di attesa SQLite in secondi su database bloccato/occupato | CLI: --timeout
+# busy_timeout_seconds = 5.0
+
+# Mostra oggetti interni sqlite_* nello Schema Tree | CLI: --show-internal | TUI: i
+# show_internal_tables = false
+
+# Abilita PRAGMA foreign_keys = ON per garantire l'integrita referenziale | CLI: --no-foreign-keys
+# foreign_keys = true
+
+# PRAGMA trusted_schema (false consigliato per sicurezza contro DB non fidati)
+# trusted_schema = false
+
+# Limite massimo righe restituite da execute_sql() per prevenire OOM | CLI: --max-rows
+# max_query_rows = 10000
+
+# Profondita massima dello stack Undo/Redo per le modifiche in staging | TUI: u / U
+# max_undo_depth = 100
+
+# --- Esportazione dati (CSV, TSV, JSON, SQL) ---
+# [export]
+
+# Neutralizza formule (=, +, -, @) negli export CSV/TSV (difesa CWE-1236) | CLI: --raw-csv
+# sanitize_csv_formulas = true
+
+# --- Proporzioni e dimensioni minime della dashboard ---
+# [layout]
+
+# Larghezza minima terminale (colonne) prima del fallback degradato
+# min_width = 60
+
+# Altezza minima terminale (righe) prima del fallback degradato
+# min_height = 18
+
+# Proporzione larghezza pannello [1] schema rispetto al terminale (0.15..0.50)
+# left_ratio = 0.25
+
+# Proporzione altezza pannello [2] sql / [4] inspector rispetto al corpo (0.20..0.75)
+# top_right_ratio = 0.44

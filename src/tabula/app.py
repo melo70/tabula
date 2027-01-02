@@ -32,7 +32,11 @@ from tabula.patterns.command import (
     ToggleDeleteRowCommand,
 )
 from tabula.patterns.factory import ModalFactory, PanelFactory
-from tabula.patterns.strategy import ExportStrategyRegistry
+from tabula.patterns.strategy import (
+    CsvExportStrategy,
+    ExportStrategyRegistry,
+    TsvExportStrategy,
+)
 from tabula.ui.keymap import (
     KEY_ALT_1,
     KEY_ALT_2,
@@ -97,6 +101,8 @@ class TabulaApp:
                 config.db_path,
                 read_only=config.read_only,
                 timeout=config.busy_timeout_seconds,
+                foreign_keys=config.foreign_keys,
+                trusted_schema=config.trusted_schema,
             )
             self.repository = SQLiteRepository(conn)
         else:
@@ -107,6 +113,9 @@ class TabulaApp:
         self.layout_engine = LayoutEngine(config.layout)
         self.keymap = KeyMap()
         self.export_registry = ExportStrategyRegistry()
+        if not config.sanitize_csv_formulas:
+            self.export_registry.register(CsvExportStrategy(sanitize_formulas=False))
+            self.export_registry.register(TsvExportStrategy(sanitize_formulas=False))
 
         factory = PanelFactory(self.state)
         self.panels = factory.create_all_panels()
@@ -1163,7 +1172,8 @@ class TabulaApp:
     def _load_sql_from_path(self, path_str: str) -> None:
         try:
             src = Path(path_str.strip()).expanduser()
-            content = self._read_sql_file_bounded(src)
+            max_bytes = max(1, self.config.max_sql_file_mb) * 1024 * 1024
+            content = self._read_sql_file_bounded(src, max_bytes=max_bytes)
             tab = self.state.add_sql_tab(content, title=src.name)
             tab.file_path = str(src)
             tab.dirty = False
@@ -1530,7 +1540,12 @@ class TabulaApp:
             self.state.set_status("SQL buffer is empty.", level="warn")
             return
         try:
-            cmd = ExecuteSqlCommand(self.repository, sql, state=self.state)
+            cmd = ExecuteSqlCommand(
+                self.repository,
+                sql,
+                state=self.state,
+                max_rows=self.config.max_query_rows,
+            )
             self.history.execute(cmd)
             res = cmd.result
             assert res is not None

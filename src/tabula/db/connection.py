@@ -168,11 +168,19 @@ class SQLiteConnection:
         *,
         read_only: bool = False,
         timeout: float = 5.0,
+        foreign_keys: bool = True,
+        trusted_schema: bool = False,
     ) -> None:
         self._db_path = db_path
         self._read_only = read_only
         self._timeout = timeout
-        self._conn = self._open_connection(db_path, read_only=read_only, timeout=timeout)
+        self._conn = self._open_connection(
+            db_path,
+            read_only=read_only,
+            timeout=timeout,
+            foreign_keys=foreign_keys,
+            trusted_schema=trusted_schema,
+        )
 
     @staticmethod
     def _open_connection(
@@ -180,6 +188,8 @@ class SQLiteConnection:
         *,
         read_only: bool,
         timeout: float,
+        foreign_keys: bool = True,
+        trusted_schema: bool = False,
     ) -> sqlite3.Connection:
         try:
             is_uri = db_path.startswith("file:")
@@ -204,10 +214,10 @@ class SQLiteConnection:
             conn.execute(f"PRAGMA busy_timeout = {busy_ms}")
             # Harden against hostile schemas and enforce referential integrity by default
             try:
-                conn.execute("PRAGMA trusted_schema = OFF")
+                conn.execute(f"PRAGMA trusted_schema = {'ON' if trusted_schema else 'OFF'}")
             except sqlite3.Error:
                 pass
-            conn.execute("PRAGMA foreign_keys = ON")
+            conn.execute(f"PRAGMA foreign_keys = {'ON' if foreign_keys else 'OFF'}")
             if read_only:
                 conn.execute("PRAGMA query_only = ON")
                 conn.set_authorizer(_read_only_authorizer)

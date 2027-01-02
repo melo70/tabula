@@ -1,4 +1,4 @@
-.TH TABULA 1 "2027-01-02" "Tabula 1.7.0" "User Commands"
+.TH TABULA 1 "2027-01-02" "Tabula 1.8.0" "User Commands"
 .SH NAME
 tabula \- zero-dependency curses SQLite terminal browser and safe staging editor
 .SH SYNOPSIS
@@ -67,8 +67,16 @@ Shorthand for
 .BR "\-\-editor\-mode vim" .
 .TP
 .BI \-\-config " PATH"
-Use a custom path for the persistent JSON configuration file instead of
-.IR ~/.config/tabula/config.json .
+Use a custom path for the persistent TOML (or legacy JSON) configuration file
+instead of
+.IR ~/.config/tabula/config.toml .
+.TP
+.B \-\-init\-config
+Generate a fully documented
+.I config.toml
+file containing every CLI and TUI option (with all unchosen options commented
+out alongside a brief description) and exit without overwriting an existing
+file.
 .TP
 .B \-\-ascii
 Use plain ASCII box-drawing characters instead of Unicode rounded
@@ -92,6 +100,20 @@ Include internal SQLite catalog objects (such as
 and
 .IR sqlite_stat1 )
 in the Schema Tree.
+.TP
+.B \-\-no\-foreign\-keys
+Disable
+.B "PRAGMA foreign_keys = ON"
+for the current session.
+.TP
+.BI \-\-max\-rows " N"
+Maximum number of rows fetched by
+.B execute_sql()
+(default:
+.BR 10000 ).
+.TP
+.B \-\-raw\-csv
+Disable CSV/TSV spreadsheet formula neutralization (CWE-1236) during export.
 .TP
 .B \-\-demo
 Seed an in-memory demonstration database with sample tables, views, indexes,
@@ -494,13 +516,20 @@ and
 .IR horizon_dark .
 .SH FILES
 .TP
-.I ~/.config/tabula/config.json
-Default persistent user preferences file (theme, page size, timeout, border
-style, monochrome flag).
+.I ~/.config/tabula/config.toml
+Default persistent TOML configuration file (owner-only permissions
+.BR 0600 ).
+Chosen options are active; all unchosen options remain commented out with a
+brief description.
+Generate a template with
+.BR "tabula \-\-init\-config" .
 Overridden by
-.B $XDG_CONFIG_HOME/tabula/config.json
+.B $XDG_CONFIG_HOME/tabula/config.toml
 or
-.BR \-\-config .
+.BR \-\-config
+(automatically falls back to legacy
+.I config.json
+if present).
 .TP
 .I examples/sample_store.sqlite
 Bundled sample retail SQLite database (24 categories, 1,000 products, 1,000

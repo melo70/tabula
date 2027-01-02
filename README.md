@@ -15,7 +15,7 @@
   - `[2] SQL`: Multi-tab SQL editor supporting **both Standard (Notepad++) mode and optional full Vim modal editing** (`--vim`, `V` toggle, or top-right `V vim`/`V std` pill, saved in `config.json`), with `Ctrl+Space` smart autocomplete, `Ctrl+L` field resolver + `*` expansion, `Ctrl+Enter` / `F5` execution, `Ctrl+D` duplicate line, `Ctrl+K` / `Alt+D` delete line, `Alt+J` join lines, and core Vim motions, counts, operators (`dd`, `yy`, `p`, `cw`, `gcc`, `.`), text objects (`diw`, `ci'`, `di(`), Visual/Visual-Line modes, `/` search, and `:` ex commands.
   - `[3] Grid`: Navigable Data Grid (for tables and SQL query results) with full current-record highlighting (`▸`), Record Viewer (`v`/`Space`), sorting, `WHERE` filtering, and safe in-memory staging (`[+]` INSERT, `[~]` UPDATE, `[-]` DELETE).
   - `[4] Inspector`: PRAGMA metadata tabs for Columns, Indexes, Foreign Keys, Triggers, DDL, plus `PRAGMA integrity_check`.
-- **23 Built-In Color Themes + Persistent Config**: Press `T` for a live-preview Theme Picker (`btop_dark`, `dracula`, `nord`, `gruvbox`, `monokai`, `tokyo_night`, `catppuccin`, `solarized_dark`, `one_dark`, `matrix`, `cyberpunk`, `amber_crt`, `crimson_ember`, `everforest`, `kanagawa`, `rose_pine`, `ayu_mirage`, `github_dark`, `material_ocean`, `palenight`, `synthwave_84`, `cobalt2`, `horizon_dark`) persisted automatically to `~/.config/tabula/config.json`.
+- **23 Built-In Color Themes + Self-Documenting TOML Config (`config.toml`)**: Press `T` for a live-preview Theme Picker persisted to `~/.config/tabula/config.toml` (backward-compatible with legacy `config.json`). Run `tabula --init-config` (or see [`examples/config.toml`](https://github.com/melo70/tabula/blob/main/examples/config.toml)) to generate a full config file where chosen options are active and all unchosen defaults remain commented out with descriptions.
 - **Safe Staging & Commit Preview**:
   - Edits, inserts, and deletes stay in memory until explicitly committed.
   - Reversible staging edits via Command Pattern (`u` Undo / `U` Redo).
@@ -73,12 +73,16 @@ python3 -m tabula [db_path] [options]
   --list-themes        List all 23 built-in color themes and exit
   --editor-mode MODE   SQL editor mode: 'standard' (Notepad++) or 'vim' (overrides config)
   --vim                Shortcut for --editor-mode vim
-  --config PATH        Custom JSON config path (default: ~/.config/tabula/config.json)
+  --config PATH        Custom TOML/JSON config path (default: ~/.config/tabula/config.toml)
+  --init-config        Generate a fully documented config.toml (all defaults commented) and exit
   --ascii              Use ASCII box borders instead of btop rounded Unicode borders
   --monochrome         Force monochrome curses attributes
   --page-size N        Rows per page in Data Grid (default: 50)
   --timeout SEC        SQLite busy/lock timeout in seconds (default: 5.0)
   --show-internal      Include internal sqlite_* objects in Schema Tree
+  --no-foreign-keys    Disable PRAGMA foreign_keys = ON for this session
+  --max-rows N         Maximum rows fetched by execute_sql() (default: 10000)
+  --raw-csv            Disable CSV/TSV formula neutralization (CWE-1236) on export
   --demo               Seed an in-memory demo database with sample schema and rows
   --version            Show Tabula version
 ```
