@@ -17,6 +17,7 @@ Documentazione completa bilingue per **Tabula** — browser SQLite da terminale 
 | **User Guide** (CLI, panels, staging workflow, export, keybindings) | [English User Guide](en/user-guide.md) | [Guida Utente (Italiano)](it/guida-utente.md) |
 | **Developer & Architecture Guide** (OOP design patterns, Mermaid diagrams, curses internals, SQLite safety, headless testing) | [English Developer Guide](en/developer-guide.md) | [Guida allo Sviluppo e Architettura (Italiano)](it/guida-sviluppatore.md) |
 | **Unix/Linux Man Page** (`man 1 tabula`) | [`man/man1/tabula.1`](../man/man1/tabula.1) | [`man/it/man1/tabula.1`](../man/it/man1/tabula.1) |
+| **Security & Audit** (Threat model, SQLite hardening, audit report) | [`docs/security/README.md`](security/README.md) | [`docs/security/security-audit.md`](security/security-audit.md) |
 
 ---
 
@@ -41,4 +42,5 @@ flowchart LR
     Hub --> IT_D["docs/it/guida-sviluppatore.md\nGuida Sviluppatore (IT)"]
     Hub --> MAN_EN["man/man1/tabula.1\nMan Page (EN)"]
     Hub --> MAN_IT["man/it/man1/tabula.1\nPagina Man (IT)"]
+    Hub --> SEC["docs/security/\nSecurity & Audit"]
 ```

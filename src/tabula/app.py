@@ -1074,27 +1074,101 @@ class TabulaApp:
         elif sig == "quit_app":
             self._request_quit()
 
+    def _is_active_db_file(self, candidate: Path) -> bool:
+        """Return True if ``candidate`` resolves to the currently opened SQLite database file."""
+        db_path = self.state.db_path
+        if not db_path or db_path == ":memory:" or db_path.startswith("file:"):
+            return False
+        try:
+            return candidate.expanduser().resolve() == Path(db_path).expanduser().resolve()
+        except OSError:
+            return False
+
+    def _write_file_safely(
+        self,
+        path_str: str,
+        content: str,
+        *,
+        error_title: str,
+        on_written: Callable[[Path], None],
+    ) -> None:
+        """Write text safely: block active DB overwrite and confirm before overwriting existing files."""
+        out = Path(path_str.strip()).expanduser()
+        if self._is_active_db_file(out):
+            self.open_modal(
+                ModalFactory.create_error(
+                    error_title,
+                    f"Refusing to overwrite the currently open SQLite database:\n{out}",
+                )
+            )
+            return
+
+        def _do_write() -> None:
+            try:
+                out.write_text(content, encoding="utf-8")
+                on_written(out)
+            except OSError as exc:
+                self.open_modal(ModalFactory.create_error(error_title, str(exc)))
+
+        if out.exists() or out.is_symlink():
+            kind = "symlink" if out.is_symlink() else "file"
+            modal = ModalFactory.create_confirm(
+                "WARNING — Overwrite Existing File",
+                f"Target {kind} already exists:\n{out}\n\nOverwrite it?",
+                danger=True,
+                default_yes=False,
+            )
+
+            def on_confirm(res: ModalResult) -> None:
+                if res.confirmed:
+                    _do_write()
+                else:
+                    self.state.set_status("Write cancelled.")
+
+            self.open_modal(modal, on_confirm)
+            return
+
+        _do_write()
+
+    @staticmethod
+    def _read_sql_file_bounded(src: Path, *, max_bytes: int = 5 * 1024 * 1024) -> str:
+        """Read a regular SQL text file with a strict size cap to prevent OOM/FIFO hangs."""
+        if not src.exists():
+            raise OSError(f"File not found: {src}")
+        if not src.is_file():
+            raise OSError(f"Refusing to read non-regular file (directory/device/pipe): {src}")
+        size = src.stat().st_size
+        if size > max_bytes:
+            raise OSError(
+                f"File '{src.name}' is too large ({size:,} bytes; limit is {max_bytes:,} bytes)."
+            )
+        return src.read_text(encoding="utf-8")
+
     def _save_sql_to_path(self, path_str: str) -> None:
         tab = self.state.active_sql_tab
-        try:
-            out = Path(path_str).expanduser()
-            out.write_text(tab.text + "\n", encoding="utf-8")
+
+        def on_written(out: Path) -> None:
             tab.file_path = str(out)
             tab.title = out.name
             tab.dirty = False
             self.state.set_status(f"Saved SQL to {out}.", level="success")
-        except OSError as exc:
-            self.open_modal(ModalFactory.create_error("Save Failed", str(exc)))
+
+        self._write_file_safely(
+            path_str,
+            tab.text + "\n",
+            error_title="Save Failed",
+            on_written=on_written,
+        )
 
     def _load_sql_from_path(self, path_str: str) -> None:
         try:
-            src = Path(path_str).expanduser()
-            content = src.read_text(encoding="utf-8")
+            src = Path(path_str.strip()).expanduser()
+            content = self._read_sql_file_bounded(src)
             tab = self.state.add_sql_tab(content, title=src.name)
             tab.file_path = str(src)
             tab.dirty = False
             self.state.set_status(f"Opened {src}.", level="success")
-        except OSError as exc:
+        except (OSError, UnicodeDecodeError) as exc:
             self.open_modal(ModalFactory.create_error("Open Failed", str(exc)))
 
     # --- SQL Editor Notepad++ Actions ---
@@ -1177,15 +1251,7 @@ class TabulaApp:
         def on_done(res: ModalResult) -> None:
             if not res.confirmed or not res.value:
                 return
-            try:
-                out = Path(res.value.strip()).expanduser()
-                out.write_text(tab.text + "\n", encoding="utf-8")
-                tab.file_path = str(out)
-                tab.title = out.name
-                tab.dirty = False
-                self.state.set_status(f"Saved SQL to {out}.", level="success")
-            except OSError as exc:
-                self.open_modal(ModalFactory.create_error("Save Failed", str(exc)))
+            self._save_sql_to_path(res.value)
 
         self.open_modal(modal, on_done)
 
@@ -1199,15 +1265,7 @@ class TabulaApp:
         def on_done(res: ModalResult) -> None:
             if not res.confirmed or not res.value:
                 return
-            try:
-                src = Path(res.value.strip()).expanduser()
-                content = src.read_text(encoding="utf-8")
-                tab = self.state.add_sql_tab(content, title=src.name)
-                tab.file_path = str(src)
-                tab.dirty = False
-                self.state.set_status(f"Opened {src}.", level="success")
-            except OSError as exc:
-                self.open_modal(ModalFactory.create_error("Open Failed", str(exc)))
+            self._load_sql_from_path(res.value)
 
         self.open_modal(modal, on_done)
 
@@ -1476,7 +1534,8 @@ class TabulaApp:
             self.history.execute(cmd)
             res = cmd.result
             assert res is not None
-            msg = f"{res.statement_kind.name}: {res.rows_affected} row(s) in {res.elapsed_ms:.1f}ms"
+            trunc_note = " (truncated)" if res.truncated else ""
+            msg = f"{res.statement_kind.name}: {res.rows_affected} row(s){trunc_note} in {res.elapsed_ms:.1f}ms"
             tab.last_message = msg
             tab.last_elapsed_ms = res.elapsed_ms
             self.state.db_metrics = self.repository.get_metrics()
@@ -1496,17 +1555,21 @@ class TabulaApp:
         def on_done(res: ModalResult) -> None:
             if not res.confirmed or not res.value or not res.selected_option:
                 return
-            try:
-                strategy = self.export_registry.get(res.selected_option)
-                payload = strategy.export(cols, rows, table_name=self.state.grid.source_table)
-                out_path = Path(res.value).expanduser()
-                out_path.write_text(payload, encoding="utf-8")
+            strategy = self.export_registry.get(res.selected_option)
+            payload = strategy.export(cols, rows, table_name=self.state.grid.source_table)
+
+            def on_written(out_path: Path) -> None:
                 self.state.set_status(
                     f"Exported {len(rows)} row(s) as {strategy.format_name} to {out_path}.",
                     level="success",
                 )
-            except OSError as exc:
-                self.open_modal(ModalFactory.create_error("Export Failed", str(exc)))
+
+            self._write_file_safely(
+                res.value,
+                payload,
+                error_title="Export Failed",
+                on_written=on_written,
+            )
 
         self.open_modal(modal, on_done)
 

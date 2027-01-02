@@ -35,10 +35,12 @@ class RowKey:
         for col, val in self.key_columns:
             ident = "_rowid_" if self.uses_rowid and col == "_rowid_" else quote_ident(col)
             if val is None:
-                parts.append(f"{ident} IS NULL")
-            else:
-                parts.append(f"{ident} = ?")
-                params.append(val)
+                raise ValueError(
+                    f"Key column '{col}' on table '{self.table_name}' is NULL; "
+                    "cannot safely target a single row with IS NULL."
+                )
+            parts.append(f"{ident} = ?")
+            params.append(val)
         return " AND ".join(parts), tuple(params)
 
 
@@ -347,19 +349,30 @@ class StagingBuffer:
         rowid_tables_warned: set[str] = set()
 
         # 1. DELETEs
-        for row_key in self._deletes:
+        for row_key, staged_del in self._deletes.items():
             if row_key.uses_rowid and row_key.table_name not in rowid_tables_warned:
                 rowid_tables_warned.add(row_key.table_name)
                 warnings.append(
                     f"Table '{row_key.table_name}' has no explicit PRIMARY KEY; "
-                    "matching rows via internal _rowid_."
+                    "matching rows via internal _rowid_ with optimistic column guards."
                 )
             where_sql, where_params = row_key.where_clause()
-            sql = f"DELETE FROM {quote_ident(row_key.table_name)} WHERE {where_sql}"
+            extra_parts: list[str] = []
+            extra_params: list[Any] = []
+            if row_key.uses_rowid and staged_del.original_row:
+                for orig_col in sorted(staged_del.original_row.keys()):
+                    orig_val = staged_del.original_row[orig_col]
+                    if orig_val is None:
+                        extra_parts.append(f"{quote_ident(orig_col)} IS NULL")
+                    else:
+                        extra_parts.append(f"{quote_ident(orig_col)} = ?")
+                        extra_params.append(orig_val)
+            full_where = " AND ".join([where_sql, *extra_parts]) if extra_parts else where_sql
+            sql = f"DELETE FROM {quote_ident(row_key.table_name)} WHERE {full_where}"
             statements.append(
                 SqlStatement(
                     sql=sql,
-                    params=where_params,
+                    params=where_params + tuple(extra_params),
                     kind=RowChangeKind.DELETE,
                     table_name=row_key.table_name,
                 )
@@ -376,22 +389,33 @@ class StagingBuffer:
                 rowid_tables_warned.add(row_key.table_name)
                 warnings.append(
                     f"Table '{row_key.table_name}' has no explicit PRIMARY KEY; "
-                    "matching rows via internal _rowid_."
+                    "matching rows via internal _rowid_ with optimistic column guards."
                 )
             set_clauses: list[str] = []
             set_params: list[Any] = []
+            guard_clauses: list[str] = []
+            guard_params: list[Any] = []
             for col in sorted(changes.keys()):
                 set_clauses.append(f"{quote_ident(col)} = ?")
                 set_params.append(changes[col].new_value)
+                # Optimistic concurrency guard on modified columns (critical for _rowid_ & concurrent edits)
+                if row_key.uses_rowid:
+                    old_val = changes[col].old_value
+                    if old_val is None:
+                        guard_clauses.append(f"{quote_ident(col)} IS NULL")
+                    else:
+                        guard_clauses.append(f"{quote_ident(col)} = ?")
+                        guard_params.append(old_val)
             where_sql, where_params = row_key.where_clause()
+            full_where = " AND ".join([where_sql, *guard_clauses]) if guard_clauses else where_sql
             sql = (
                 f"UPDATE {quote_ident(row_key.table_name)} "
-                f"SET {', '.join(set_clauses)} WHERE {where_sql}"
+                f"SET {', '.join(set_clauses)} WHERE {full_where}"
             )
             statements.append(
                 SqlStatement(
                     sql=sql,
-                    params=tuple(set_params) + where_params,
+                    params=tuple(set_params) + where_params + tuple(guard_params),
                     kind=RowChangeKind.UPDATE,
                     table_name=row_key.table_name,
                 )

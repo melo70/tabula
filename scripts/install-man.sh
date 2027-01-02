@@ -22,8 +22,8 @@ while [ $# -gt 0 ]; do
             shift
             ;;
         --prefix)
-            if [ $# -lt 2 ]; then
-                echo "Error: --prefix requires a directory argument." >&2
+            if [ $# -lt 2 ] || [ -z "$2" ]; then
+                echo "Error: --prefix requires a non-empty directory argument." >&2
                 exit 2
             fi
             PREFIX="$2"
@@ -66,9 +66,21 @@ if [ ! -f "$EN_SRC" ] || [ ! -f "$IT_SRC" ]; then
 fi
 
 mkdir -p "${MAN_BASE}/man1" "${MAN_BASE}/it/man1"
-gzip -c -9 "$EN_SRC" > "$EN_DEST"
-gzip -c -9 "$IT_SRC" > "$IT_DEST"
-chmod 0644 "$EN_DEST" "$IT_DEST"
+
+install_gz() {
+    src_file="$1"
+    dest_file="$2"
+    dest_dir=$(dirname -- "$dest_file")
+    tmp_file=$(mktemp "${dest_dir}/.tabula.man.XXXXXX")
+    trap 'rm -f "$tmp_file"' EXIT HUP INT TERM
+    gzip -c -9 "$src_file" > "$tmp_file"
+    chmod 0644 "$tmp_file"
+    mv -f "$tmp_file" "$dest_file"
+    trap - EXIT HUP INT TERM
+}
+
+install_gz "$EN_SRC" "$EN_DEST"
+install_gz "$IT_SRC" "$IT_DEST"
 
 if command -v mandb >/dev/null 2>&1; then
     mandb -q "$MAN_BASE" 2>/dev/null || true

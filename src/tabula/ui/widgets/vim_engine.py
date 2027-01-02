@@ -1189,19 +1189,22 @@ class VimEngine:
         tab.cursor_col = self._first_non_blank(tab.lines[tab.cursor_row])
         tab.dirty = True
 
+    _MAX_PASTE_CHARS: int = 2 * 1024 * 1024
+
     def _paste(self, tab: SqlTabState, *, before: bool, count: int) -> None:
         clip = self._state.clipboard
         if not clip:
             return
+        safe_count = max(1, min(count, max(1, self._MAX_PASTE_CHARS // max(1, len(clip)))))
         tab.push_undo()
         if self._state.clipboard_linewise or clip.endswith("\n"):
-            pasted_lines = clip.rstrip("\n").split("\n") * count
+            pasted_lines = clip.rstrip("\n").split("\n") * safe_count
             insert_at = tab.cursor_row if before else tab.cursor_row + 1
             tab.lines[insert_at:insert_at] = pasted_lines
             tab.cursor_row = insert_at
             tab.cursor_col = self._first_non_blank(tab.lines[tab.cursor_row])
         else:
-            payload = clip * count
+            payload = clip * safe_count
             line = tab.lines[tab.cursor_row]
             pos = tab.cursor_col if before else min(len(line), tab.cursor_col + 1)
             chunks = payload.split("\n")

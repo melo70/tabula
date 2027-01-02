@@ -151,7 +151,8 @@ class SchemaIntrospector:
             tbl_name = str(row["tbl_name"])
             ddl = str(row["sql"] or "")
             count: int | None = None
-            if obj_type in ("table", "view"):
+            # Only count physical tables eagerly; avoid running untrusted/recursive views on open
+            if obj_type == "table":
                 count = self.count_rows(name)
             obj = SchemaObject(
                 name=name,
@@ -177,9 +178,10 @@ class SchemaIntrospector:
         )
 
     def count_rows(self, table_or_view: str) -> int | None:
-        """Return exact row count for a table/view, or None if unreadable."""
+        """Return exact row count for a table/view, or None if unreadable/timed out."""
         try:
-            row = self._conn.fetchone(f"SELECT COUNT(*) FROM {quote_ident(table_or_view)}")
+            with self._conn.query_step_limit(500_000):
+                row = self._conn.fetchone(f"SELECT COUNT(*) FROM {quote_ident(table_or_view)}")
             return int(row[0]) if row is not None else 0
         except SQLiteError:
             return None

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -104,12 +105,25 @@ class ConfigStore:
         return UserPreferences()
 
     def save(self, prefs: UserPreferences) -> None:
-        """Atomically persist user preferences to disk."""
+        """Atomically persist user preferences to disk with owner-only (0600) permissions."""
         self._path.parent.mkdir(parents=True, exist_ok=True)
         payload = json.dumps(prefs.to_dict(), indent=2, sort_keys=True) + "\n"
-        tmp_path = self._path.with_suffix(".json.tmp")
-        tmp_path.write_text(payload, encoding="utf-8")
-        tmp_path.replace(self._path)
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=".tabula_cfg_",
+            suffix=".tmp",
+            dir=str(self._path.parent),
+        )
+        try:
+            os.chmod(fd, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(payload)
+            os.replace(tmp_name, self._path)
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
 
     def update(self, **changes: Any) -> UserPreferences:
         """Load current preferences, apply field updates, save, and return the result."""

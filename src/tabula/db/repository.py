@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from enum import Enum, auto
 from typing import Any
 
-from tabula.core.transactions import RowKey, SqlStatement
+from tabula.core.transactions import RowChangeKind, RowKey, SqlStatement
 from tabula.db.connection import (
     DbMetrics,
     ReadOnlyDatabaseError,
@@ -54,6 +54,47 @@ _DISALLOWED_EDIT_SQL_RE = re.compile(
 )
 
 
+_SIMPLE_SELECT_COL_RE = re.compile(
+    r"^\s*(?:(?:[A-Za-z_][A-Za-z0-9_]*\.)?(?:\"[^\"]+\"|`[^`]+`|[A-Za-z_][A-Za-z0-9_]*|\*))\s*$"
+)
+_WRITABLE_CTE_RE = re.compile(
+    r"\b(?:INSERT|UPDATE|DELETE|REPLACE)\b",
+    re.IGNORECASE,
+)
+
+
+def _strip_sql_strings_and_comments(sql: str) -> str:
+    """Strip single/double-quoted literals and SQL comments for safe structural checks."""
+    out: list[str] = []
+    i, n = 0, len(sql)
+    while i < n:
+        ch = sql[i]
+        if ch == "'" or ch == '"':
+            quote = ch
+            i += 1
+            while i < n:
+                if sql[i] == quote:
+                    if i + 1 < n and sql[i + 1] == quote:
+                        i += 2
+                        continue
+                    i += 1
+                    break
+                i += 1
+            out.append(" ")
+        elif ch == "-" and i + 1 < n and sql[i + 1] == "-":
+            while i < n and sql[i] != "\n":
+                i += 1
+        elif ch == "/" and i + 1 < n and sql[i + 1] == "*":
+            i += 2
+            while i + 1 < n and not (sql[i] == "*" and sql[i + 1] == "/"):
+                i += 1
+            i += 2
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
 def classify_sql(sql: str) -> StatementKind:
     """Classify a SQL statement into READ, WRITE, DDL, PRAGMA, TRANSACTION, or UNKNOWN."""
     stripped = _LEADING_COMMENT_RE.sub("", sql).strip()
@@ -63,6 +104,12 @@ def classify_sql(sql: str) -> StatementKind:
     if not match:
         return StatementKind.UNKNOWN
     keyword = match.group(1).upper()
+    if keyword == "WITH":
+        # Writable CTEs (`WITH ... INSERT/UPDATE/DELETE`) mutate the database
+        structural = _strip_sql_strings_and_comments(stripped)
+        if _WRITABLE_CTE_RE.search(structural):
+            return StatementKind.WRITE
+        return StatementKind.READ
     if keyword in _READ_KEYWORDS:
         return StatementKind.READ
     if keyword in _WRITE_KEYWORDS:
@@ -89,6 +136,7 @@ class QueryResult:
     statement_kind: StatementKind
     source_table: str | None = None
     is_editable: bool = False
+    truncated: bool = False
 
 
 @dataclass(frozen=True)
@@ -177,7 +225,10 @@ class SQLiteRepository:
 
         where_sql = ""
         if where_clause and where_clause.strip():
-            where_sql = f" WHERE {where_clause.strip()}"
+            cleaned_where = where_clause.strip()
+            if ";" in _strip_sql_strings_and_comments(cleaned_where):
+                raise SQLiteError("WHERE filter cannot contain multiple SQL statements (';').")
+            where_sql = f" WHERE ({cleaned_where})"
 
         order_sql = ""
         if order_by is not None:
@@ -212,13 +263,18 @@ class SQLiteRepository:
             else:
                 values = tuple(raw[i] for i in range(len(col_names)))
                 if pk_cols and details.obj_type == "table":
-                    row_key = RowKey(
-                        table_name=table_name,
-                        key_columns=tuple(
-                            (pk_cols[i], values[pk_indices[i]]) for i in range(len(pk_cols))
-                        ),
-                        uses_rowid=False,
+                    pk_pairs = tuple(
+                        (pk_cols[i], values[pk_indices[i]]) for i in range(len(pk_cols))
                     )
+                    # Never emit `WHERE pk IS NULL` (SQLite allows multiple NULL PKs)
+                    if any(val is None for _, val in pk_pairs):
+                        row_key = None
+                    else:
+                        row_key = RowKey(
+                            table_name=table_name,
+                            key_columns=pk_pairs,
+                            uses_rowid=False,
+                        )
                 else:
                     row_key = None
             rows.append(values)
@@ -246,6 +302,10 @@ class SQLiteRepository:
         select_expr = match.group("select").strip()
         if re.match(r"^DISTINCT\b", select_expr, re.IGNORECASE):
             return None
+        # Reject aliased/computed SELECT projections (e.g. `other_col AS id`) to prevent PK spoofing
+        if select_expr != "*":
+            if any(not _SIMPLE_SELECT_COL_RE.match(part) for part in select_expr.split(",")):
+                return None
         tail = match.group("tail") or ""
         if _DISALLOWED_EDIT_SQL_RE.search(tail):
             return None
@@ -261,7 +321,13 @@ class SQLiteRepository:
         is_star = select_expr == "*"
         return str(master["name"]), is_star
 
-    def execute_sql(self, sql: str, params: Sequence[Any] = ()) -> QueryResult:
+    def execute_sql(
+        self,
+        sql: str,
+        params: Sequence[Any] = (),
+        *,
+        max_rows: int = 10_000,
+    ) -> QueryResult:
         """Execute an arbitrary SQL statement and return structured results.
 
         Single-table SELECT queries on writable tables automatically retain RowKeys
@@ -274,6 +340,7 @@ class SQLiteRepository:
         source_table: str | None = None
         is_editable = False
         injected_rowid = False
+        truncated = False
         exec_sql = sql
         table_details: TableDetails | None = None
 
@@ -303,7 +370,11 @@ class SQLiteRepository:
         try:
             if cur.description is not None:
                 raw_cols = tuple(str(col[0]) for col in cur.description)
-                fetched = cur.fetchall()
+                row_cap = max(1, max_rows)
+                fetched = cur.fetchmany(row_cap + 1)
+                if len(fetched) > row_cap:
+                    fetched = fetched[:row_cap]
+                    truncated = True
                 if injected_rowid and raw_cols and raw_cols[0] == "__tabula_rowid__":
                     columns = raw_cols[1:]
                     rows = tuple(tuple(r[i + 1] for i in range(len(columns))) for r in fetched)
@@ -346,6 +417,7 @@ class SQLiteRepository:
             statement_kind=kind,
             source_table=source_table if is_editable else None,
             is_editable=is_editable,
+            truncated=truncated,
         )
 
     def _resolve_query_row_keys(
@@ -366,17 +438,20 @@ class SQLiteRepository:
             # Ensure all non-PK columns are actual table columns or safely editable
             if any(c in table_col_names for c in columns):
                 pk_indices = [col_index[pk] for pk in pk_cols]
-                keys: tuple[RowKey | None, ...] = tuple(
-                    RowKey(
-                        table_name=details.name,
-                        key_columns=tuple(
-                            (pk_cols[i], row[pk_indices[i]]) for i in range(len(pk_cols))
-                        ),
-                        uses_rowid=False,
-                    )
-                    for row in rows
-                )
-                return keys, True
+                keys_list: list[RowKey | None] = []
+                for row in rows:
+                    pk_pairs = tuple((pk_cols[i], row[pk_indices[i]]) for i in range(len(pk_cols)))
+                    if any(val is None for _, val in pk_pairs):
+                        keys_list.append(None)
+                    else:
+                        keys_list.append(
+                            RowKey(
+                                table_name=details.name,
+                                key_columns=pk_pairs,
+                                uses_rowid=False,
+                            )
+                        )
+                return tuple(keys_list), any(k is not None for k in keys_list)
 
         for rowid_alias in ("_rowid_", "rowid", "oid"):
             if rowid_alias in col_index and details.has_rowid:
@@ -410,8 +485,14 @@ class SQLiteRepository:
             for stmt in statements:
                 cur = self._conn.execute(stmt.sql, stmt.params)
                 try:
-                    if cur.rowcount is not None and cur.rowcount >= 0:
-                        total_affected += cur.rowcount
+                    affected = cur.rowcount if cur.rowcount is not None and cur.rowcount >= 0 else 0
+                    if stmt.kind in (RowChangeKind.UPDATE, RowChangeKind.DELETE) and affected != 1:
+                        raise SQLiteError(
+                            f"Concurrency conflict on '{stmt.table_name}': "
+                            f"{stmt.kind.name} expected 1 row, affected {affected}. "
+                            "Transaction rolled back."
+                        )
+                    total_affected += affected
                 finally:
                     cur.close()
             self._conn.commit()

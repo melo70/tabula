@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import curses
+import unicodedata
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Protocol
@@ -169,10 +170,19 @@ class MemoryWindow:
         return "\n".join("".join(row) for row in self.buffer)
 
 
+_DISALLOWED_UNICODE_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Co", "Mn", "Me"})
+
+
 def sanitize_single_line(text: str) -> str:
-    """Replace control characters and newlines so curses never shifts lines unexpectedly."""
+    """Strip control/BiDi/combining characters so untrusted DB values cannot spoof terminal UI."""
     cleaned = text.replace("\r\n", " ").replace("\n", " ").replace("\r", " ").replace("\t", "    ")
-    return "".join(ch if ch.isprintable() else " " for ch in cleaned)
+    out: list[str] = []
+    for ch in cleaned:
+        if ch.isprintable() and unicodedata.category(ch) not in _DISALLOWED_UNICODE_CATEGORIES:
+            out.append(ch)
+        else:
+            out.append(" ")
+    return "".join(out)
 
 
 class SafeRenderer:

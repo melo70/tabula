@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from typing import Any
@@ -38,7 +39,10 @@ class ExportStrategy(ABC):
 
 
 class CsvExportStrategy(ExportStrategy):
-    """RFC-4180 CSV export strategy."""
+    """RFC-4180 CSV export strategy with CWE-1236 spreadsheet formula neutralization."""
+
+    def __init__(self, *, sanitize_formulas: bool = True) -> None:
+        self._sanitize_formulas = sanitize_formulas
 
     @property
     def format_name(self) -> str:
@@ -57,14 +61,30 @@ class CsvExportStrategy(ExportStrategy):
     ) -> str:
         buf = io.StringIO()
         writer = csv.writer(buf, lineterminator="\n")
-        writer.writerow(list(columns))
+        writer.writerow(
+            [_sanitize_spreadsheet_cell(c) if self._sanitize_formulas else str(c) for c in columns]
+        )
         for row in rows:
-            writer.writerow(["" if v is None else _stringify_cell(v) for v in row])
+            writer.writerow(
+                [
+                    ""
+                    if v is None
+                    else (
+                        _sanitize_spreadsheet_cell(_stringify_cell(v))
+                        if self._sanitize_formulas
+                        else _stringify_cell(v)
+                    )
+                    for v in row
+                ]
+            )
         return buf.getvalue()
 
 
 class TsvExportStrategy(ExportStrategy):
-    """Tab-separated values export strategy."""
+    """Tab-separated values export strategy with CWE-1236 formula neutralization."""
+
+    def __init__(self, *, sanitize_formulas: bool = True) -> None:
+        self._sanitize_formulas = sanitize_formulas
 
     @property
     def format_name(self) -> str:
@@ -83,9 +103,22 @@ class TsvExportStrategy(ExportStrategy):
     ) -> str:
         buf = io.StringIO()
         writer = csv.writer(buf, delimiter="\t", lineterminator="\n")
-        writer.writerow(list(columns))
+        writer.writerow(
+            [_sanitize_spreadsheet_cell(c) if self._sanitize_formulas else str(c) for c in columns]
+        )
         for row in rows:
-            writer.writerow(["" if v is None else _stringify_cell(v) for v in row])
+            writer.writerow(
+                [
+                    ""
+                    if v is None
+                    else (
+                        _sanitize_spreadsheet_cell(_stringify_cell(v))
+                        if self._sanitize_formulas
+                        else _stringify_cell(v)
+                    )
+                    for v in row
+                ]
+            )
         return buf.getvalue()
 
 
@@ -215,6 +248,21 @@ class InlineLiteralSqlDmlStrategy(DmlPreviewStrategy):
             lines.append(f"{stmt.render_literal_sql()};")
         lines.append("COMMIT;")
         return "\n".join(lines)
+
+
+_PURE_NEGATIVE_NUMBER_RE = re.compile(r"^-(?:\d+(?:\.\d+)?|\.\d+)$")
+_FORMULA_TRIGGER_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _sanitize_spreadsheet_cell(text: str) -> str:
+    """Neutralize spreadsheet formula injection (CWE-1236) while keeping negative numbers intact."""
+    if not text:
+        return text
+    if text[0] in _FORMULA_TRIGGER_PREFIXES:
+        if text[0] == "-" and _PURE_NEGATIVE_NUMBER_RE.match(text):
+            return text
+        return "'" + text
+    return text
 
 
 def _stringify_cell(value: Any) -> str:

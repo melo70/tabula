@@ -69,7 +69,7 @@ def test_staging_commit_preview_orders_delete_update_insert_and_warns_rowid() ->
     assert preview.full_script.startswith("BEGIN IMMEDIATE;\n")
     assert preview.full_script.endswith("\nCOMMIT;")
     assert "DELETE FROM \"users\" WHERE \"id\" = 1;" in preview.full_script
-    assert "UPDATE \"notes\" SET \"body\" = 'world' WHERE _rowid_ = 1;" in preview.full_script
+    assert "UPDATE \"notes\" SET \"body\" = 'world' WHERE _rowid_ = 1 AND \"body\" = 'hello';" in preview.full_script
 
 
 def test_staging_skips_update_for_row_also_marked_deleted() -> None:

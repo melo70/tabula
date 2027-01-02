@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import math
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 
 class SQLiteError(Exception):
@@ -30,18 +32,97 @@ def quote_ident(identifier: str) -> str:
 
 
 def format_sql_literal(value: Any) -> str:
-    """Format a Python value as a SQLite SQL literal for preview/export purposes."""
+    """Format a Python value as a lossless SQLite SQL literal for preview/export purposes."""
     if value is None:
         return "NULL"
     if isinstance(value, bool):
         return "1" if value else "0"
-    if isinstance(value, (int, float)):
+    if isinstance(value, float):
+        if math.isnan(value):
+            return "NULL"
+        if math.isinf(value):
+            return "9e999" if value > 0 else "-9e999"
+        return repr(value)
+    if isinstance(value, int):
         return str(value)
     if isinstance(value, (bytes, bytearray, memoryview)):
         hex_str = bytes(value).hex().upper()
         return f"X'{hex_str}'"
-    text = str(value).replace("'", "''")
+    raw = str(value)
+    # SQLite's C parser truncates quoted text literals at NUL bytes; emit hex CAST instead.
+    if "\x00" in raw:
+        hex_str = raw.encode("utf-8").hex().upper()
+        return f"CAST(X'{hex_str}' AS TEXT)"
+    text = raw.replace("'", "''")
     return f"'{text}'"
+
+
+_RO_ARG_PRAGMAS = frozenset(
+    {
+        "table_info",
+        "table_xinfo",
+        "index_list",
+        "index_info",
+        "index_xinfo",
+        "foreign_key_list",
+        "foreign_key_check",
+    }
+)
+_RO_NOARG_PRAGMAS = frozenset(
+    {
+        "integrity_check",
+        "quick_check",
+        "page_count",
+        "page_size",
+        "journal_mode",
+        "foreign_keys",
+        "query_only",
+        "trusted_schema",
+        "busy_timeout",
+        "encoding",
+        "user_version",
+        "schema_version",
+        "compile_options",
+        "database_list",
+    }
+)
+_RO_ALLOWED_ACTIONS = frozenset(
+    code
+    for code in (
+        sqlite3.SQLITE_SELECT,
+        sqlite3.SQLITE_READ,
+        sqlite3.SQLITE_FUNCTION,
+        getattr(sqlite3, "SQLITE_RECURSIVE", None),
+    )
+    if code is not None
+)
+
+
+def _read_only_authorizer(
+    action: int,
+    arg1: str | None,
+    arg2: str | None,
+    _dbname: str | None,
+    _source: str | None,
+) -> int:
+    """Strict SQLite authorizer blocking writes, DDL, ATTACH, and mutating PRAGMAs in RO mode."""
+    if action in _RO_ALLOWED_ACTIONS:
+        return sqlite3.SQLITE_OK
+    if action == sqlite3.SQLITE_PRAGMA and arg1 is not None:
+        name = arg1.lower()
+        if name in _RO_ARG_PRAGMAS:
+            return sqlite3.SQLITE_OK
+        if name in _RO_NOARG_PRAGMAS and arg2 is None:
+            return sqlite3.SQLITE_OK
+    return sqlite3.SQLITE_DENY
+
+
+def _enforce_readonly_uri(db_uri: str) -> str:
+    """Ensure any SQLite ``file:`` URI opened in read-only mode carries ``mode=ro``."""
+    parts = urlsplit(db_uri)
+    params = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k.lower() != "mode"]
+    params.append(("mode", "ro"))
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(params), parts.fragment))
 
 
 def _wrap_sqlite_error(exc: sqlite3.Error) -> SQLiteError:
@@ -49,7 +130,7 @@ def _wrap_sqlite_error(exc: sqlite3.Error) -> SQLiteError:
     lower = msg.lower()
     if "locked" in lower or "busy" in lower:
         return DatabaseLockedError(f"Database is locked/busy: {msg}")
-    if "readonly" in lower or "read-only" in lower or "query_only" in lower:
+    if "readonly" in lower or "read-only" in lower or "query_only" in lower or "not authorized" in lower:
         return ReadOnlyDatabaseError(f"Database is read-only: {msg}")
     return SQLiteError(msg)
 
@@ -102,11 +183,14 @@ class SQLiteConnection:
     ) -> sqlite3.Connection:
         try:
             is_uri = db_path.startswith("file:")
-            if read_only and db_path != ":memory:" and not is_uri:
-                resolved = Path(db_path).expanduser().resolve()
-                if not resolved.exists():
-                    raise SQLiteError(f"Database file not found: {resolved}")
-                uri = f"file:{quote(str(resolved))}?mode=ro"
+            if read_only and db_path != ":memory:":
+                if is_uri:
+                    uri = _enforce_readonly_uri(db_path)
+                else:
+                    resolved = Path(db_path).expanduser().resolve()
+                    if not resolved.exists():
+                        raise SQLiteError(f"Database file not found: {resolved}")
+                    uri = f"file:{quote(str(resolved))}?mode=ro"
                 conn = sqlite3.connect(uri, uri=True, timeout=timeout, isolation_level=None)
             else:
                 conn = sqlite3.connect(
@@ -118,8 +202,15 @@ class SQLiteConnection:
             conn.row_factory = sqlite3.Row
             busy_ms = max(0, int(timeout * 1000))
             conn.execute(f"PRAGMA busy_timeout = {busy_ms}")
+            # Harden against hostile schemas and enforce referential integrity by default
+            try:
+                conn.execute("PRAGMA trusted_schema = OFF")
+            except sqlite3.Error:
+                pass
+            conn.execute("PRAGMA foreign_keys = ON")
             if read_only:
                 conn.execute("PRAGMA query_only = ON")
+                conn.set_authorizer(_read_only_authorizer)
             return conn
         except sqlite3.Error as exc:
             raise _wrap_sqlite_error(exc) from exc
@@ -135,6 +226,23 @@ class SQLiteConnection:
     @property
     def in_transaction(self) -> bool:
         return bool(self._conn.in_transaction)
+
+    @contextmanager
+    def query_step_limit(self, max_steps: int = 500_000, *, stride: int = 10_000) -> Iterator[None]:
+        """Interrupt runaway SQLite VM queries (e.g. malicious recursive views) after ``max_steps``."""
+        ticks = 0
+        limit_ticks = max(1, max_steps // max(1, stride))
+
+        def _handler() -> int:
+            nonlocal ticks
+            ticks += 1
+            return 1 if ticks > limit_ticks else 0
+
+        self._conn.set_progress_handler(_handler, max(1, stride))
+        try:
+            yield
+        finally:
+            self._conn.set_progress_handler(None, 0)
 
     def execute(self, sql: str, params: Sequence[Any] = ()) -> sqlite3.Cursor:
         """Execute a single SQL statement with bound parameters."""
